@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from warnings import deprecated
 
-from discord import HTTPException, Interaction, Member, PermissionOverwrite, TextChannel, app_commands
+from discord import HTTPException, Interaction, Member, PermissionOverwrite, Role, TextChannel, app_commands
 from discord.ext import commands
 from discord.utils import get
 
 from fablabot.guild_config import is_welcome_verify_enabled, set_welcome_verify_enabled
-from fablabot.helpers.constants import ADMIN_ROLES, ErrorMessages, RoleNames
-from fablabot.helpers.help_messages import build_help_message
+from fablabot.helpers.access import AnyRole, access
+from fablabot.helpers.constants import ADMIN_ROLES, ErrorMessages, RoleNames, staff_default_permissions
 from fablabot.helpers.safe_discord_operations import safe_add_roles, safe_create_text_channel, safe_delete_channel
-from fablabot.helpers.utils import ensure_command_context, escape_md
+from fablabot.helpers.utils import RefusalKind, ensure_command_context, escape_md, log_refusal, outranks
+
+if TYPE_CHECKING:
+    from fablabot.main import Fablabot
 
 logger = logging.getLogger(__name__)
+
+_ACCESS = AnyRole(ADMIN_ROLES)
+_ROLE_NOT_BELOW_REFUSED = (
+    "L'un des rôles à donner est au même rang que votre rôle le plus haut, ou au-dessus : "
+    "demandez à un membre dont le rôle le plus haut est au-dessus des rôles de membre."
+)
 
 
 class WelcomeManagement(commands.Cog):
@@ -33,11 +42,11 @@ class WelcomeManagement(commands.Cog):
         welcome_group (app_commands.Group): Command group for welcome-related commands.
     """
 
-    def __init__(self, bot: commands.Bot) -> None:
+    def __init__(self, bot: Fablabot) -> None:
         """Initialize the Welcome cog.
 
         Args:
-            bot (commands.Bot): The bot instance.
+            bot (Fablabot): The bot instance.
         """
         self.bot = bot
         logger.info("Welcome cog initialized")
@@ -47,38 +56,12 @@ class WelcomeManagement(commands.Cog):
     welcome_group = app_commands.Group(
         name="welcome",
         description="Gestion des messages de bienvenue et des fonctionnalités associées.",
+        default_permissions=staff_default_permissions(),
     )
-
-    @welcome_group.command(
-        name="help",
-        description="Affiche l'aide pour les commandes de bienvenue.",
-    )
-    @app_commands.describe(show="Afficher l'aide publiquement ou non")
-    async def welcome_help(self, interaction: Interaction, *, show: bool = False) -> None:
-        """Display help for welcome commands.
-
-        Args:
-            interaction (Interaction): The Discord interaction object.
-            show (bool): Whether to show the help publicly or not.
-        """
-        help_message = build_help_message(
-            "Commandes de gestion des channels de bienvenue",
-            "welcome",
-            [
-                (
-                    "verify <enable>",
-                    "Activer ou désactiver la création automatique de salons de bienvenue",
-                ),
-                (
-                    "approve <city>",
-                    "Valider un nouveau membre et lui attribuer les rôles adaptés à sa ville",
-                ),
-            ],
-        )
-        await interaction.response.send_message(help_message, ephemeral=not show)
 
     @welcome_group.command(
         name="verify",
+        extras=access(_ACCESS),
         description="Active ou désactive la création automatique de salons de bienvenue.",
     )
     @app_commands.describe(enable="Activer ou désactiver la fonctionnalité")
@@ -114,6 +97,7 @@ class WelcomeManagement(commands.Cog):
 
     @welcome_group.command(
         name="approve",
+        extras=access(_ACCESS),
         description="Valide un nouveau membre en lui attribuant les rôles appropriés.",
     )
     @app_commands.describe(city="La ville de l'utilisateur (Paris, Nantes, Montpellier)")
@@ -148,34 +132,33 @@ class WelcomeManagement(commands.Cog):
         member_name = channel.name.removeprefix("welcome-")
         member = get(interaction.guild.members, name=member_name)
         if member is None:
-            logger.warning(f"Member not found by name: {member_name}")
+            logger.warning(f"Member not found by the name of welcome channel {channel.id}")
             member = next((u for u in channel.overwrites if isinstance(u, Member)), None)
         if member is None:
-            logger.warning(f"Member not found: {member_name}")
+            logger.warning(f"Member not found for welcome channel {channel.id}")
             await interaction.response.send_message(
                 ErrorMessages.MEMBER_NOT_FOUND.format(member_name=escape_md(member_name)),
                 ephemeral=True,
             )
             return
 
-        city_role_name = f"Membre {city}"
-        city_role = get(interaction.guild.roles, name=city_role_name)
-        if city_role is None:
-            await interaction.response.send_message(
-                ErrorMessages.ROLE_NOT_FOUND.format(role_name=city_role_name),
-                ephemeral=True,
-            )
+        roles: list[Role] = []
+        for role_name in (f"Membre {city}", RoleNames.MEMBER_VERIFIED):
+            role = get(interaction.guild.roles, name=role_name)
+            if role is None:
+                await interaction.response.send_message(
+                    ErrorMessages.ROLE_NOT_FOUND.format(role_name=role_name), ephemeral=True
+                )
+                return
+            roles.append(role)
+
+        assert isinstance(interaction.user, Member)
+        if not all(outranks(interaction.user, role) for role in roles):
+            log_refusal(logger, "welcome.approve", interaction, RefusalKind.ROLE_NOT_BELOW)
+            await interaction.response.send_message(_ROLE_NOT_BELOW_REFUSED, ephemeral=True)
             return
 
-        member_role = get(interaction.guild.roles, name=RoleNames.MEMBER_VERIFIED)
-        if member_role is None:
-            await interaction.response.send_message(
-                ErrorMessages.ROLE_NOT_FOUND.format(role_name=RoleNames.MEMBER_VERIFIED),
-                ephemeral=True,
-            )
-            return
-
-        success, error = await safe_add_roles(logger, member, city_role, member_role, reason="Validation du nouveau membre")
+        success, error = await safe_add_roles(logger, member, *roles, reason="Validation du nouveau membre")
         if not success:
             await interaction.response.send_message(error, ephemeral=True)
             return
@@ -204,7 +187,9 @@ class WelcomeManagement(commands.Cog):
         Args:
             member (Member): The member that joined.
         """
-        logger.debug(f"Member joined: {member} ({member.id})")
+        if not self.bot.guild_access.is_served(member.guild.id):
+            return
+        logger.debug(f"Member joined member_id={member.id}")
         is_enabled = is_welcome_verify_enabled(member.guild.id)
         if not is_enabled:
             logger.debug(f"Auto welcome is disabled for guild {member.guild.id}, skipping welcome channel creation.")
@@ -234,7 +219,7 @@ class WelcomeManagement(commands.Cog):
             reason=f"Welcome channel for new member {member.name}",
         )
         if not channel or error:
-            logger.exception(ErrorMessages.CHANNEL_CREATE_FAILED.format(channel_type=f"salon de bienvenue pour {member.name}"))
+            logger.exception(f"Welcome channel not created member_id={member.id}")
             return
 
         try:
@@ -248,17 +233,17 @@ class WelcomeManagement(commands.Cog):
                 "Vous êtes un ancien ? Envoyez simplement un message précisant que vous en êtes un 🙂",
             )
         except HTTPException:
-            logger.exception(f"Failed to send welcome message for {member.name}")
+            logger.exception(f"Failed to send welcome message member_id={member.id}")
             return
 
     # endregion Event Listeners
 
 
 @deprecated("Load the cog using `bot.add_cog()` instead.")
-async def setup(bot: commands.Bot) -> None:
+async def setup(bot: Fablabot) -> None:
     """Sets up the Welcome cog.
 
     Args:
-        bot (commands.Bot): The bot instance.
+        bot (Fablabot): The bot instance.
     """
     await bot.add_cog(WelcomeManagement(bot))

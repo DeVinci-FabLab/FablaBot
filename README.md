@@ -1,106 +1,57 @@
 # FablaBot
 
-> General purpose Discord bot for the DeVinci Fablab discord server.
+> A Discord bot that runs a makerspace community: trainings with sign-ups, role management, anonymous suggestions and bot messages, for several servers from one instance.
 
-![Banner](./assets/banner.png)
+[![check](https://github.com/DeVinci-FabLab/FablaBot/actions/workflows/ci.yml/badge.svg)](https://github.com/DeVinci-FabLab/FablaBot/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/DeVinci-FabLab/FablaBot)](https://github.com/DeVinci-FabLab/FablaBot/releases)
+[![Python 3.13](https://img.shields.io/badge/python-3.13-blue)](./.python-version)
+[![discord.py](https://img.shields.io/badge/discord.py-2.7-5865F2)](https://github.com/Rapptz/discord.py)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 
-## Project setup
+FablaBot serves the [DeVinci FabLab](https://github.com/DeVinci-FabLab) association on Discord. Its code is open. Another community can host it today if its server uses the same [role names](./docs/OPERATIONS.md#roles); per-server settings are planned.
 
-This library is managed with [`uv`](https://docs.astral.sh/uv/), a fast Python package and project manager written in Rust.
+## What it does
 
-Start by [installing `uv`](https://docs.astral.sh/uv/getting-started/installation/).
+- **Trainings:** draft, publish, sign up by reaction, waitlist, reminders and exports.
+- **Help for each member:** `/help` lists what your roles open, in English, French or German.
+- **Anonymous suggestions:** `/suggest` reaches the right team, and an anonymous one leaves no trace of its author.
+- **Roles and temporary admin:** rules per role, with a rank check and rights that end on time.
+- **Channels and bot messages:** create and manage channels, publish messages, and link reactions to actions.
+- **Per-server logs:** each server has its own log channel and exports.
+- **Built to run unattended:** one SQLite file, a non-root hardened container, and a report at each start on what each server lacks.
 
-While using `uv` is not mandatory, it is the simplest way to get started with this project. If you know what you're doing feel free to use any other tool.
+## Where to go next
 
-### Installing dependencies
+| You are | Read |
+| --- | --- |
+| A member or staff | The [user guide](./docs/USERGUIDE.md), or run `/help` in Discord |
+| Hosting an instance | The [operator guide](./docs/OPERATIONS.md): settings, servers, roles, staff commands in the slash menu, troubleshooting. Then [deployment and releases](./docs/DEPLOYMENT.md) |
+| A contributor | [CONTRIBUTING](./CONTRIBUTING.md): setup, checks, pull requests, the code documentation |
 
-To create a Virtual Environment for the project and install the dependencies, you can simply use:
+All the guides are listed in [docs/](./docs/README.md).
+
+## Quick start
+
+Install [`uv`](https://docs.astral.sh/uv/getting-started/installation/), then, with a Discord token in `secrets/discord_token.secret`:
 
 ```bash
 uv sync
+DISCORD_TOKEN_FILE=secrets/discord_token.secret ALLOWED_GUILD_IDS=<your server ID> uv run main
 ```
 
-### Environment variables
-
-You will need to create a `secrets/` folder into the project root directory and add three files:
-
-- `secrets/discord_token.secret`
-- `secrets/guild_token.secret`
-- `secrets/personal_id.secret`
-
-Here are some commands to help you create those:
-
-```bash
-mkdir secrets
-```
-
-```bash
-# Token for authenticating with the Discord API
-echo -n 'my_discord_token' > secrets/discord_token.secret
-# ID of the Discord guild (server) to connect to (DeVinci Fablab) [Unused ?]
-echo -n 'my_personal_id' > secrets/personal_id.secret
-# Personal user ID for the Discord bot or user (https://discord.com/developers/applications) [Unused ?]
-echo -n 'my_guild_token' > secrets/guild_token.secret
-```
-
-### Running the project
-
-To run the code, you can then use:
-
-```bash
-uv run src/main.py
-```
-
-## Documentation
-
-We **highly recommend** you to read the user guide before using the bot. It will help you understand the bot's features
-and how to use them. You can find the user guide [here](./docs/USERGUIDE.md).
-
-### Building the technical documentation
-
-To build the documentation of a version of this project, you can use the provided `doc_builder` utility.
-
-```bash
-uv run doc_builder
-```
-
-You can then open the `docs/index.html` file in your browser to view the codebase's documentation.
-
-Add the `--help` flag to this command to see available options.
+[CONTRIBUTING](./CONTRIBUTING.md#run-the-bot-locally) has the setup in full.
 
 ## Roadmap
 
-The library is still in active development. The next feature and bug resolutions are listed in
-the [Project](https://github.com/orgs/DeVinci-FabLab/projects/5/views/2) section of the GitHub repository.
+The next features and fixes are listed in the [Project](https://github.com/orgs/DeVinci-FabLab/projects/5/views/2) section of the GitHub repository.
 
 ## Security Policy
 
-Consider reading our [SECURITY](https://github.com/MorganKryze/ConsoleAppVisuals/blob/main/.github/SECURITY.md) policy
-to know more about how we handle security issues and how to report them. You will also find the stable versions of the
-project.
-
-## Acknowledgments
-
-Consider reading
-the [ACKNOWLEDGMENTS](https://github.com/MorganKryze/ConsoleAppVisuals/blob/main/.github/ACKNOWLEDGMENTS.md) file. It's
-a testament to the collaborative effort that has gone into improving and refining our library. We're deeply grateful to
-all our contributors for their invaluable input and the significant difference they've made to the project.
-
-It also lists the open source projects that have been used to build this library until now.
+Please do not report security issues in a public issue. Use GitHub's private [vulnerability reporting](https://github.com/DeVinci-FabLab/FablaBot/security/advisories/new) instead, and we will answer there.
 
 ## Contributing
 
-Contributions are what make the open source community such an amazing place to learn, inspire, and create. Any
-contributions you make are **greatly appreciated**. To do so, follow the steps described in
-the [CONTRIBUTING](https://github.com/MorganKryze/ConsoleAppVisuals/blob/main/.github/CONTRIBUTING.md) file.
-
-We are always open for feedback and discussions. If you are using our library and want to share your use case, or if you
-have any suggestions for improvement, please feel free
-to [open an issue](https://github.com/MorganKryze/ConsoleAppVisuals/issues)
-or [open a discussion](https://github.com/MorganKryze/ConsoleAppVisuals/discussions) on our GitHub repository. Your
-input helps us understand possible use cases and make necessary improvements.
-
-Do not hesitate to **star** and **share** the project if you like it!
+Follow the steps in [CONTRIBUTING](./CONTRIBUTING.md). Questions, bugs and ideas are welcome as [issues](https://github.com/DeVinci-FabLab/FablaBot/issues). Thanks to everyone on the [contributors](https://github.com/DeVinci-FabLab/FablaBot/graphs/contributors) page.
 
 ## License
 

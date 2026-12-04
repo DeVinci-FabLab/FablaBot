@@ -2,14 +2,68 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from typing import Final
 from zoneinfo import ZoneInfo
+
+from discord import Permissions
 
 PARIS_TZ = ZoneInfo("Europe/Paris")
 MAX_MSG_CHARS = 1900
+ANNOUNCEMENT_MAX_CHARS: Final = 2000
+"""Discord's limit for one message; the announcement is one message because sign-ups read one."""
+SESSION_EMOJIS: Final = (
+    "\N{ORANGE HEART}",
+    "\N{YELLOW HEART}",
+    "\N{GREEN HEART}",
+    "\N{BLUE HEART}",
+    "\N{PURPLE HEART}",
+    "\N{BROWN HEART}",
+    "\N{BLACK HEART}",
+    "\N{WHITE HEART}",
+    "\N{LARGE RED CIRCLE}",
+    "\N{LARGE ORANGE CIRCLE}",
+    "\N{LARGE YELLOW CIRCLE}",
+    "\N{LARGE GREEN CIRCLE}",
+    "\N{LARGE BLUE CIRCLE}",
+    "\N{LARGE PURPLE CIRCLE}",
+    "\N{LARGE BROWN CIRCLE}",
+    "\N{LARGE RED SQUARE}",
+    "\N{LARGE ORANGE SQUARE}",
+    "\N{LARGE YELLOW SQUARE}",
+    "\N{LARGE GREEN SQUARE}",
+    "\N{LARGE BLUE SQUARE}",
+)
+"""The emojis the bot gives the sessions it adds, in the order it takes them; one code point each, so a reaction matches."""
+MAX_SESSIONS: Final = len(SESSION_EMOJIS)
+# Discord takes 20 reactions on a message, and each session is announced by the reaction of its emoji.
+RETENTION_YEARS = 3
+"""How many calendar years the bot keeps personal data: registrations, attendance, reaction history, log files and copies."""
+
+
+ANONYMOUS_MIN_REGISTERED = 3
+"""The fewest registered members for which a training keeps its present and absent counts; below, they could name a person."""
+APPEL_EDIT_WINDOW = timedelta(days=7)
+"""How long after its start an attendance check can still be made or corrected."""
 MAX_TRACKED_OPTIONS = 25
 EMBED_PREVIEW_MAX_CHARS = 900
 EMBED_TOTAL_FIELD_CHAR_BUDGET = 5800
 EMBED_PREVIEW_MIN_CHARS = 80
+BRAND_COLOUR = 0xEA5B25
+"""Accent colour of the bot's embeds, the FabLab orange, the shipped default."""
+
+
+def retention_cutoff(now: datetime) -> datetime:
+    """Return the oldest instant personal data is kept: the same instant ``RETENTION_YEARS`` years earlier.
+
+    Args:
+        now (datetime): The current time, timezone-aware.
+
+    Returns:
+        datetime: ``now`` in the same zone, three calendar years back; 29 February reads 28 February.
+    """
+    day = 28 if (now.month, now.day) == (2, 29) else now.day
+    return now.replace(year=now.year - RETENTION_YEARS, day=day)
 
 
 class RoleNames:
@@ -69,26 +123,26 @@ class RoleNames:
     TRAININGS_POLE = "Pôle Formation"
     """Trainings Pole role."""
 
-    AGENT_MYFAB = "agent MyFab"
-    """MyFab agent role."""
-
     SBIRE_BUREAU = "Sbire Bureau"
     """Office assistant role."""
+
+    AGENTS_MYFAB = "agent MyFab"
+    """MyFab agents role."""
 
     MEMBER_VERIFIED = "Membre ✓"
     """Verified member role."""
 
 
+# The temporary role is left out on purpose: it opens only the commands that name it (today /fm).
 ADMIN_ROLES = {
     RoleNames.ADMIN,
-    RoleNames.ADMIN_TEMP,
     RoleNames.PRESIDENT,
     RoleNames.VICE_PRESIDENT,
     RoleNames.SECRETARY,
 }
 
 SELF_ASSIGNABLE_ROLES: dict[str, str] = {
-    RoleNames.AGENT_MYFAB: "🧰",
+    RoleNames.AGENTS_MYFAB: "🧰",
     RoleNames.DIGITAL_POLE: "💻",
     RoleNames.EVENTS_POLE: "🎉",
     RoleNames.PARTNERSHIPS_POLE: "🤝",
@@ -103,9 +157,40 @@ Names are matched case- and accent-insensitively against the guild roles.
 SELF_ROLE_REQUIRED_ROLE = RoleNames.MEMBER_VERIFIED
 """Role a member must hold to use `/roles` buttons."""
 
+# Who may run each family of staff commands. The cogs check them on the command, the views and modals again on each click.
+MESSAGE_ROLES = ADMIN_ROLES | {RoleNames.BUREAU}
+MESSAGE_DM_ROLES = {RoleNames.BUREAU}
+# Who may take any attendance check besides its trainer. Unlike /fm, the temporary role stays out: five minutes of admin
+# rights do not rewrite a training's attendance.
+APPEL_ROLES = ADMIN_ROLES | {RoleNames.TRAININGS_MANAGER}
+# The roles that already see `/fm`, since Integrations work per command.
+APPEL_COMMAND_ROLES = {RoleNames.TRAININGS_MANAGER, RoleNames.ADMIN}
+FORMATION_ROLES = {RoleNames.TRAININGS_MANAGER, RoleNames.ADMIN_TEMP, RoleNames.ADMIN, RoleNames.CODIR}
+# Who may change the shared templates. A temporary role never reconfigures; its own constant though it equals
+# APPEL_COMMAND_ROLES, so one can move without the other.
+TEMPLATE_ROLES: Final = {RoleNames.TRAININGS_MANAGER, RoleNames.ADMIN}
+# Who may read how the bot and their server stand (`/info`): the people who keep the bot running, and the admin roles.
+INFO_ROLES: Final = ADMIN_ROLES | {RoleNames.DIGITAL_MANAGER}
+
+
+def staff_default_permissions() -> Permissions:
+    """Return the default permissions of a staff command group, which hide it from members.
+
+    An empty set means only server administrators see the group until one of them allows a role on it in
+    Server Settings > Integrations. It only hides commands in the slash menu: the role check of each command
+    still decides who may run it.
+
+    Returns:
+        Permissions: An empty permission set.
+    """
+    return Permissions.none()
+
 
 class ErrorMessages:
     """Standard error messages."""
+
+    GUILD_NOT_ALLOWED = "Ce bot n'est pas disponible ici."
+    """Command used from a server outside the allow-list, or from a DM."""
 
     # Permission errors
     INSUFFICIENT_PERMISSIONS = "Permissions insuffisantes."
@@ -127,8 +212,20 @@ class ErrorMessages:
     ROLE_REMOVE_FAILED = "Impossible de retirer le rôle."
     """Failed to remove role from user."""
 
-    ROLE_NOT_FOUND = "Impossible de trouver le(s) rôle(s) {role_name} sur ce serveur."
+    ROLE_NOT_FOUND = "Rôle introuvable sur ce serveur : {role_name}."
     """Role not found on server."""
+
+    ROLE_REQUIRED = (
+        "Cette commande est réservée aux membres ayant l'un des rôles suivants : {roles}. "
+        "Demandez ce rôle au staff (Bureau) du serveur."
+    )
+    """Refusal for a member without the required role, with the next step."""
+
+    WRONG_COMMANDS_CHANNEL = (
+        "Vous ne pouvez pas utiliser de commandes en dehors du salon {channel}. "
+        "Rendez-vous dans ce salon, ou demandez au staff de changer le salon de commandes."
+    )
+    """Refusal for a command used outside the commands channel, with the next step."""
 
     MEMBER_NOT_FOUND = "Impossible de trouver le membre avec le nom {member_name}."
     """Member not found by name."""
@@ -153,8 +250,17 @@ class ErrorMessages:
     EMOJI_ALREADY_USED = "Cet émoji est déjà utilisé par une autre formation."
     """Emoji already in use by another formation."""
 
+    DRAFT_FULL = (
+        "Le brouillon compte déjà 20 sessions : Discord n'accepte pas plus de 20 réactions sur un message. "
+        "Retire une session dans `/fm brouillon` avec **Retirer**, ou garde-la pour l'annonce suivante."
+    )
+    """The draft holds as many sessions as an announcement can carry reactions for (``MAX_SESSIONS``)."""
+
     INVALID_DATETIME = "Date/heure invalides. Format attendu: `DD/MM/YYYY HH:MM` (ex: `15/12/2024 18:30`)."
     """Invalid date and time provided."""
+
+    PAST_DATETIME = "Date/heure dans le passé. La formation doit commencer dans le futur."
+    """Start date and time already passed."""
 
     INVALID_DURATION_SEATS_FORMAT = "Durée/Places invalides. Format attendu: `durée - places` (ex: `2h - 10`)."
     """Invalid duration and seats provided."""
@@ -214,6 +320,18 @@ class ErrorMessages:
 
     GENERIC_ERROR = "Une erreur est survenue lors de {operation}."
     """Generic error message."""
+
+    PUBLISH_NOT_SAVED = (
+        "Publication annulée : l'enregistrement a échoué et le message a été retiré du salon. "
+        "Le brouillon est intact, réessaie plus tard."
+    )
+    """The database refused a post: it was deleted."""
+
+    PUBLISH_NOT_SAVED_STILL_UP = (
+        "L'enregistrement a échoué et le message n'a pas pu être retiré du salon : supprime-le à la main, "
+        "ses réactions ne comptent pas. Le brouillon est intact, réessaie plus tard."
+    )
+    """The database refused a post and Discord refused to delete it."""
 
     HTTP_ERROR = "Erreur HTTP lors de {operation}."
     """HTTP error during operation."""

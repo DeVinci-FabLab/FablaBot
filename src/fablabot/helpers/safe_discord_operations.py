@@ -9,6 +9,7 @@ from discord import (
     Forbidden,
     HTTPException,
     Member,
+    Message,
     PermissionOverwrite,
     Role,
     TextChannel,
@@ -42,10 +43,10 @@ async def safe_add_roles(
     try:
         await member.add_roles(*roles, reason=reason)
     except Forbidden:
-        logger.exception(f"Forbidden to add roles {roles} to {member}")
+        logger.exception(f"Forbidden to add roles {roles} to member_id={member.id}")
         return False, ErrorMessages.ROLE_ADD_FAILED
     except HTTPException:
-        logger.exception(f"HTTP error while adding roles {roles} to {member}")
+        logger.exception(f"HTTP error while adding roles {roles} to member_id={member.id}")
         return False, ErrorMessages.HTTP_ERROR.format(
             operation=f"l'ajout des rôles {', '.join(role.name for role in roles)} à {format_member_mention(member)}",
         )
@@ -72,14 +73,32 @@ async def safe_remove_roles(
     try:
         await member.remove_roles(*roles, reason=reason)
     except Forbidden:
-        logger.exception(f"Forbidden to remove roles {roles} from {member}")
+        logger.exception(f"Forbidden to remove roles {roles} from member_id={member.id}")
         return False, ErrorMessages.ROLE_REMOVE_FAILED
-    except HTTPException:
-        logger.exception(f"HTTP error while removing roles {roles} from {member}")
+    except Exception:  # a network failure raises past discord.py, and the caller must still hear of it
+        logger.exception(f"Error while removing roles {roles} from member_id={member.id}")
         return False, ErrorMessages.HTTP_ERROR.format(
             operation=f"le retrait des rôles {', '.join(role.name for role in roles)} à {format_member_mention(member)}",
         )
     return True, None
+
+
+async def retract_unsaved_post(logger: Logger, message: Message) -> str:
+    """Delete a post the database refused to record, so members do not react to a message nothing follows.
+
+    Args:
+        logger (Logger): The logger to use for error messages.
+        message (Message): The post.
+
+    Returns:
+        str: The reply that tells the caller how it went.
+    """
+    try:
+        await message.delete()
+    except Exception:
+        logger.exception(f"Failed to retract the unsaved post message_id={message.id}")
+        return ErrorMessages.PUBLISH_NOT_SAVED_STILL_UP
+    return ErrorMessages.PUBLISH_NOT_SAVED
 
 
 async def safe_create_text_channel(
@@ -111,7 +130,7 @@ async def safe_create_text_channel(
             **options,
         )
     except HTTPException:
-        logger.exception(f"HTTP error while creating text channel {name!r} in category {category}")
+        logger.exception(f"HTTP error while creating a text channel in category_id={category.id}")
         return None, ErrorMessages.CHANNEL_CREATE_FAILED.format(channel_type=f"salon textuel {name!r}")
     return channel, None
 
@@ -145,7 +164,7 @@ async def safe_create_voice_channel(
             **options,
         )
     except HTTPException:
-        logger.exception(f"HTTP error while creating voice channel {name!r} in category {category}")
+        logger.exception(f"HTTP error while creating voice channel in category_id={category.id}")
         return None, ErrorMessages.CHANNEL_CREATE_FAILED.format(channel_type=f"salon vocal {name!r}")
     return channel, None
 
@@ -169,7 +188,7 @@ async def safe_delete_channel(
     try:
         await channel.delete(reason=reason)
     except HTTPException:
-        logger.exception(f"HTTP error while deleting channel {channel}")
+        logger.exception(f"HTTP error while deleting channel_id={channel.id}")
         return False, ErrorMessages.CHANNEL_DELETE_FAILED.format(channel_type=channel_type)
     return True, None
 

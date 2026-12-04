@@ -1,17 +1,23 @@
 [project]
 dependencies = [
-  "discord-py>=2.6.4",
+  "discord-py>=2.7.1",
   "emoji>=2.15.0",
-  "python-dotenv==1.0.0",
-  "selenium==4.8.3",
+  "python-dotenv==1.2.4",
   "tzdata>=2025.2",
-  "webdriver-manager==3.8.5",
 ]
-description = "General purpose Discord bot for the DeVinci Fablab discord server."
+description = "Discord bot for makerspace communities: trainings with sign-ups, roles, anonymous suggestions and per-server logs."
+keywords = ["discord", "discord-bot", "discord-py", "fablab", "makerspace", "community", "sqlite"]
 name = "fablabot"
 readme = "README.md"
 requires-python = ">=3.13"
-version = "0.1.0"
+license = "MIT"
+version = "0.16.0"
+
+[project.urls]
+Homepage = "https://github.com/DeVinci-FabLab/FablaBot"
+Documentation = "https://github.com/DeVinci-FabLab/FablaBot/blob/main/docs/USERGUIDE.md"
+Issues = "https://github.com/DeVinci-FabLab/FablaBot/issues"
+Changelog = "https://github.com/DeVinci-FabLab/FablaBot/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["setuptools"]
@@ -20,16 +26,34 @@ requires = ["setuptools"]
 include = ["fablabot*"]
 where = ["src"]
 
+[tool.setuptools.package-data]
+fablabot = ["locales/*.toml", "migrations/*.sql", "migrations/down/*.sql"]
+
 [project.scripts]
 doc_builder = "fablabot._build_docs:build_docs"
 main = "fablabot.main:main"
 
 [dependency-groups]
 dev = [
+  "basedpyright>=1.40.2",
   "pdoc>=15.0.3",
+  "pytest>=9.2.0",
+  "pytest-asyncio>=1.4.1",
   "ruff>=0.12.9",
+  "simcord[pytest]==3.2.1",
   "typing-extensions>=4.15.0",
 ]
+mockups = [
+  "playwright>=1.64.1",
+]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+asyncio_mode = "auto"
+# discord.py 2.7 passes re.sub's count positionally in escape_markdown; ignored by exact message so other warnings stand out.
+filterwarnings = ["ignore:'count' is passed as positional argument:DeprecationWarning:discord.utils"]
+pythonpath = ["src"]
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 128
@@ -39,7 +63,7 @@ target-version = "py313"
 docstring-code-format = true
 
 [tool.ruff.lint]
-ignore = ["D105", "PTH123"]
+ignore = ["COM812", "D105", "PTH123"]
 select = [
   "ARG",
   "B",
@@ -66,6 +90,9 @@ select = [
   "W",
 ]
 
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR2004", "SLF001"]
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
@@ -75,39 +102,8 @@ max-doc-length = 128
 [tool.ruff.lint.isort]
 force-sort-within-sections = true
 
-[tool.pydoclint]
-allow-init-docstring = true
-baseline = "pydoclint-baseline.txt"
-check-style-mismatch = true
-exclude = '\.venv'
-generate-baseline = true
-show-filenames-in-every-violation-message = true
-skip-checking-short-docstrings = false
-style = 'google'
-
-[tool.pylint.main]
-disable = [
-  "E0401", # import-error -> False positive
-  "R0801", # duplicate-code
-  "R0902", # too-many-instance-attributes
-  "R0903", # too-few-public-methods
-  "W0212", # protected-access -> Best management with ruff
-  "W0221", # arguments-differ -> Best management with ruff
-  "W0511", # fixme
-  "W0611", # unused-import -> Best management with ruff
-  "W0613", # unused-argument -> Best management with ruff
-  "W0718",
-  "W1113", # keyword-arg-before-vararg -> Best management with ruff
-  "W1202", # logging-format-interpolation
-  "W1203", # logging-f-string-interpolation
-]
-enable = "all"
-exit-zero = true
-ignore = ".venv"
-max-line-length = 128
-msg-template = "{line}:{column}: {msg_id}: {msg} ({symbol})"
-output-format = "text"
-
-[tool.pylint.logging]
-logging-format-style = "new"
-logging-modules = ["logging"]
+[tool.basedpyright]
+include = ["src", "tests"]
+pythonPlatform = "Linux"
+pythonVersion = "3.13"
+typeCheckingMode = "standard"

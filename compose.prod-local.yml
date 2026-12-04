@@ -6,15 +6,21 @@ services:
       target: production
     container_name: fablabot-prod
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=1m,mode=1777,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       - DISCORD_TOKEN_FILE=/run/secrets/discord_token
-      - GUILD_TOKEN_FILE=/run/secrets/guild_token
-      - PERSONAL_ID_FILE=/run/secrets/personal_id
+      - ALLOWED_GUILD_IDS=${ALLOWED_GUILD_IDS:-}
+      - OPERATOR_LOG_CHANNEL_ID=${OPERATOR_LOG_CHANNEL_ID:-}
+      - AUDIT_WATCH_USER_IDS=${AUDIT_WATCH_USER_IDS:-}
       - EASTER_EGGS_ENABLED=false
     secrets:
       - discord_token
-      - guild_token
-      - personal_id
     volumes:
       - ./data:/app/data
       - ./logs:/app/logs
@@ -22,7 +28,3 @@ services:
 secrets:
   discord_token:
     file: ./secrets/discord_token.secret
-  guild_token:
-    file: ./secrets/guild_token.secret
-  personal_id:
-    file: ./secrets/personal_id.secret

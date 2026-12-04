@@ -5,17 +5,17 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, override
 
-from discord import ButtonStyle, Color, Embed, Interaction, SelectOption, TextStyle, ui
+from discord import ButtonStyle, Color, Embed, Interaction, Member, SelectOption, TextStyle, ui
 
-from fablabot.helpers.constants import SELF_ASSIGNABLE_ROLES, SELF_ROLE_REQUIRED_ROLE, ErrorMessages
-from fablabot.helpers.utils import normalize_role_name
+from fablabot.helpers.constants import ADMIN_ROLES, SELF_ASSIGNABLE_ROLES, SELF_ROLE_REQUIRED_ROLE, ErrorMessages
+from fablabot.helpers.utils import RIGHT_LOST_MESSAGE, RefusalKind, log_refusal, normalize_role_name
 from fablabot.models.self_role import SelfRoleMessage, SelfRoleMode
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     import re
 
-    from discord import Guild, Member, Role, TextChannel
+    from discord import Guild, Role, TextChannel
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ def build_role_view(guild: Guild, config: SelfRoleMessage) -> ui.View:
     return view
 
 
-class SelfRoleButton(ui.DynamicItem[ui.Button], template=r"fablabot:selfrole:(?P<role_id>[0-9]+)"):
+class SelfRoleButton(ui.DynamicItem[ui.Button[ui.View]], template=r"fablabot:selfrole:(?P<role_id>[0-9]+)"):
     """Persistent button toggling a role; keeps working after a bot restart."""
 
     def __init__(self, role_id: int, *, label: str | None = None, emoji: Any = None) -> None:
@@ -113,18 +113,20 @@ class SelfRoleButton(ui.DynamicItem[ui.Button], template=r"fablabot:selfrole:(?P
 
     @classmethod
     @override
-    async def from_custom_id(cls, interaction: Interaction, item: ui.Button, match: re.Match[str], /) -> SelfRoleButton:
+    async def from_custom_id(cls, interaction: Interaction, item: ui.Item[Any], match: re.Match[str], /) -> SelfRoleButton:
         """Rebuild the button from its custom id.
 
         Args:
             interaction (Interaction): The interaction.
-            item (ui.Button): The raw button.
+            item (ui.Item[Any]): The raw button.
             match (re.Match[str]): The template match.
 
         Returns:
             SelfRoleButton: The rebuilt button.
         """
-        return cls(int(match["role_id"]), label=item.label, emoji=item.emoji)
+        if isinstance(item, ui.Button):
+            return cls(int(match["role_id"]), label=item.label, emoji=item.emoji)
+        return cls(int(match["role_id"]))
 
     @override
     async def callback(self, interaction: Interaction) -> None:
@@ -288,16 +290,21 @@ class SelfRoleSetupView(ui.View):
 
     @override
     async def interaction_check(self, interaction: Interaction) -> bool:
-        """Only the author may drive the setup.
+        """Only the author may drive the setup, and only while they still hold an admin role.
 
         Args:
             interaction (Interaction): The interaction.
 
         Returns:
-            bool: True when the author is the one interacting.
+            bool: True when the author, still an admin, is the one interacting.
         """
         if interaction.user.id != self.author.id:
             await interaction.response.send_message("Seul l'auteur de la commande peut utiliser ce menu.", ephemeral=True)
+            return False
+        user = interaction.user
+        if not isinstance(user, Member) or not any(role.name in ADMIN_ROLES for role in user.roles):
+            log_refusal(logger, "roles.setup", interaction, RefusalKind.RIGHT_LOST)
+            await interaction.response.send_message(RIGHT_LOST_MESSAGE, ephemeral=True)
             return False
         return True
 

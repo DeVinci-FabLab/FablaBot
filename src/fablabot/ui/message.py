@@ -1,4 +1,4 @@
-﻿"""User interface components for message-related features."""
+"""User interface components for message-related features."""
 
 from __future__ import annotations
 
@@ -14,10 +14,18 @@ from fablabot.helpers.constants import (
     EMBED_PREVIEW_MIN_CHARS,
     EMBED_TOTAL_FIELD_CHAR_BUDGET,
     MAX_TRACKED_OPTIONS,
+    MESSAGE_DM_ROLES,
+    MESSAGE_ROLES,
     PARIS_TZ,
     ErrorMessages,
 )
-from fablabot.helpers.utils import format_member_mention, format_preview_content, get_members_by_role, send_dm_to_member
+from fablabot.helpers.utils import (
+    format_member_mention,
+    format_preview_content,
+    get_members_by_role,
+    right_check,
+    send_dm_to_member,
+)
 from fablabot.models.message import (
     ANONYMOUS_ICON_URL,
     SUGGESTION_OPTIONS,
@@ -40,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 class _BulkDMView(ui.View):
     """View for bulk direct message sending."""
+
+    interaction_check = right_check(logger, "message.dm", MESSAGE_DM_ROLES)
 
     def __init__(self, sender: Member, followup_id: int, message: str) -> None:
         """Initialize the view for bulk direct messages.
@@ -83,7 +93,10 @@ class _BulkDMView(ui.View):
             await interaction.response.send_message("Aucun membre sélectionné.", ephemeral=True)
             return
 
-        logger.info(f"Bulk DM recipients chosen user={interaction.user} guild_id={interaction.guild.id} members={members}")
+        logger.info(
+            f"Bulk DM recipients chosen user_id={interaction.user.id} guild_id={interaction.guild.id} "
+            f"member_ids={[m.id for m in members]}"
+        )
         for child in self.children:
             if isinstance(child, ui.Button | ui.UserSelect):
                 child.disabled = True
@@ -98,7 +111,9 @@ class _BulkDMView(ui.View):
             else:
                 failed.append(m)
 
-        logger.info(f"Bulk DM by user={self.sender} delivered={delivered} failed={failed}")
+        logger.info(
+            f"Bulk DM by user_id={self.sender.id} delivered_ids={[m.id for m in delivered]} failed_ids={[m.id for m in failed]}"
+        )
 
         lines: list[str] = ["Envoi des messages terminé."]
         if delivered:
@@ -118,6 +133,8 @@ class BulkDMModal(ui.Modal, title="Envoyer un MP à plusieurs utilisateurs"):
     Attributes:
         message_input (ui.TextInput): Input field for the bulk direct message content.
     """
+
+    interaction_check = right_check(logger, "message.dm", MESSAGE_DM_ROLES)
 
     message_input: ui.TextInput = ui.TextInput(
         label="Message à envoyer",
@@ -146,7 +163,7 @@ class BulkDMModal(ui.Modal, title="Envoyer un MP à plusieurs utilisateurs"):
 
         guild_id = interaction.guild.id if interaction.guild else None
         logger.info(
-            f"BulkDMModal submitted user={interaction.user} guild_id={guild_id} message_input={self.message_input.value}",
+            f"BulkDMModal submitted user_id={interaction.user.id} guild_id={guild_id}",
         )
         await interaction.response.defer(thinking=True)
         followup_mes = await interaction.followup.send("Sélection des membres en cours...", wait=True)
@@ -182,6 +199,8 @@ class StartMessageModal(ui.Modal, title="Préparer un message"):
         content_input (ui.TextInput): Input field for the message content.
     """
 
+    interaction_check = right_check(logger, "msg.start", MESSAGE_ROLES)
+
     content_input: ui.TextInput = ui.TextInput(
         label="Contenu du message",
         style=TextStyle.long,
@@ -207,14 +226,65 @@ class StartMessageModal(ui.Modal, title="Préparer un message"):
         """
         assert interaction.guild is not None
         logger.info(
-            f"StartMessageModal submitted user={interaction.user} guild_id={interaction.guild.id} "
-            f"content_input={self.content_input.value}",
+            f"StartMessageModal submitted user_id={interaction.user.id} guild_id={interaction.guild.id}",
         )
         draft = MessageDraft(content=self.content_input.value.strip(), reactions=[])
         self.cog.set_draft(interaction.guild.id, draft)
 
         await interaction.response.send_message(
             "Brouillon enregistré. Ajoute des réactions avec `/msg link_reaction` puis `/msg preview` et `/msg publish`.",
+            embed=Embed(title="Aperçu brouillon", description=draft.content or "_(vide)_"),
+            ephemeral=True,
+        )
+
+
+class EditMessageModal(ui.Modal, title="Modifier le brouillon"):
+    """Modal to change the text of the draft, filled with it, keeping its reactions.
+
+    Attributes:
+        content_input (ui.TextInput): Input field for the message content.
+    """
+
+    interaction_check = right_check(logger, "msg.edit", MESSAGE_ROLES)
+
+    content_input: ui.TextInput = ui.TextInput(
+        label="Contenu du message",
+        style=TextStyle.long,
+        required=True,
+        max_length=2000,
+    )
+
+    def __init__(self, cog: MessageManagement, opened_on: str) -> None:
+        """Initialize the modal with the draft's text.
+
+        Args:
+            cog (MessageManagement): MessageManagement cog instance.
+            opened_on (str): The draft's text when the form opened.
+        """
+        super().__init__()
+        self.cog = cog
+        self.opened_on = opened_on
+        self.content_input.default = opened_on
+
+    async def on_submit(self, interaction: Interaction) -> None:
+        """Save the new text over the draft, unless the draft changed while the form was open.
+
+        Args:
+            interaction (Interaction): The interaction context.
+        """
+        assert interaction.guild is not None
+        draft = self.cog.get_draft(interaction.guild.id)
+        if draft is None or draft.content != self.opened_on:
+            # Someone else started or edited the draft meanwhile: saving would erase their text.
+            await interaction.response.send_message(
+                "Le brouillon a changé pendant ta modification : relance `/msg edit`.", ephemeral=True
+            )
+            return
+        draft = MessageDraft(content=self.content_input.value.strip(), reactions=draft.reactions)
+        self.cog.set_draft(interaction.guild.id, draft)
+        logger.info(f"EditMessageModal submitted guild_id={interaction.guild.id}")
+        await interaction.response.send_message(
+            "Brouillon modifié, réactions gardées. `/msg preview` pour le voir.",
             embed=Embed(title="Aperçu brouillon", description=draft.content or "_(vide)_"),
             ephemeral=True,
         )
@@ -229,6 +299,8 @@ class _ReactionMessageInputModal(ui.Modal, title="Message à envoyer"):
     Attributes:
         message_input (ui.TextInput): Input field for the reaction message content.
     """
+
+    interaction_check = right_check(logger, "msg.link_reaction", MESSAGE_ROLES)
 
     message_input: ui.TextInput = ui.TextInput(
         label="Utilise {username} pour le nom du réacteur.",
@@ -259,9 +331,8 @@ class _ReactionMessageInputModal(ui.Modal, title="Message à envoyer"):
         """
         message_content = self.message_input.value.strip()
         logger.info(
-            f"Reaction modal submitted user={interaction.user} guild_id={self.guild_id} emoji={self.reaction.emoji} "
-            f"action={self.reaction.action_type} target_id={self.reaction.target_id} target_name={self.reaction.target_name} "
-            f"content={message_content!r}",
+            f"Reaction modal submitted user_id={interaction.user.id} guild_id={self.guild_id} emoji={self.reaction.emoji} "
+            f"action={self.reaction.action_type} target_id={self.reaction.target_id} target_name={self.reaction.target_name}",
         )
         self.reaction.message_content = message_content
 
@@ -271,6 +342,8 @@ class _ReactionMessageInputModal(ui.Modal, title="Message à envoyer"):
 
 class _ReactionTargetView(ui.View):
     """View for selecting the target of a reaction action if it's necessary and the content of the message."""
+
+    interaction_check = right_check(logger, "msg.link_reaction", MESSAGE_ROLES)
 
     def __init__(
         self,
@@ -306,7 +379,8 @@ class _ReactionTargetView(ui.View):
                     target_value = self.role_select.values[0].name
 
             logger.info(
-                f"Reaction target selected user={interaction.user} guild_id={self.guild_id} action_type={self.action_type} "
+                f"Reaction target selected user_id={interaction.user.id} guild_id={self.guild_id} "
+                f"action_type={self.action_type} "
                 f"target_id={target_id} target_name={target_value} emoji={self.emoji}",
             )
             await interaction.response.send_modal(
@@ -341,6 +415,8 @@ class _ReactionTargetView(ui.View):
 class _ReactionActionTypeSelectView(ui.View):
     """View to pick an action type before selecting the reaction target."""
 
+    interaction_check = right_check(logger, "msg.link_reaction", MESSAGE_ROLES)
+
     def __init__(
         self,
         cog: MessageManagement,
@@ -371,7 +447,8 @@ class _ReactionActionTypeSelectView(ui.View):
             _button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Reaction action type selected user={interaction.user} guild_id={self.guild_id} message_id={self.message_id} "
+            f"Reaction action type selected user_id={interaction.user.id} guild_id={self.guild_id} "
+            f"message_id={self.message_id} "
             f"emoji={self.emoji} action_type=channel",
         )
         target_view = _ReactionTargetView(self.cog, self.guild_id, self.message_id, self.emoji, "channel")
@@ -389,7 +466,8 @@ class _ReactionActionTypeSelectView(ui.View):
             _button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Reaction action type selected user={interaction.user} guild_id={self.guild_id} message_id={self.message_id} "
+            f"Reaction action type selected user_id={interaction.user.id} guild_id={self.guild_id} "
+            f"message_id={self.message_id} "
             f"emoji={self.emoji} action_type=user_dm",
         )
         await interaction.response.send_modal(
@@ -416,7 +494,8 @@ class _ReactionActionTypeSelectView(ui.View):
             _button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Reaction action type selected user={interaction.user} guild_id={self.guild_id} message_id={self.message_id} "
+            f"Reaction action type selected user_id={interaction.user.id} guild_id={self.guild_id} "
+            f"message_id={self.message_id} "
             f"emoji={self.emoji} action_type=role_dm",
         )
         target_view = _ReactionTargetView(self.cog, self.guild_id, self.message_id, self.emoji, "role_dm")
@@ -462,7 +541,8 @@ class _TrackedMessageSelectButton(ui.Button["TrackedMessageSelectView"]):
             return
 
         logger.info(
-            f"Tracked message selected user={interaction.user} command={self.view.cmd} message_id={self.tracked.message_id}",
+            f"Tracked message selected user_id={interaction.user.id} command={self.view.cmd} "
+            f"message_id={self.tracked.message_id}",
         )
         match self.view.cmd:
             case MsgCommand.LINK:
@@ -497,7 +577,7 @@ class _DraftSelectButton(ui.Button["TrackedMessageSelectView"]):
             await interaction.response.send_message(ErrorMessages.MSG_NO_DRAFT, ephemeral=True)
             return
 
-        logger.info(f"Draft selected user={interaction.user} command={self.view.cmd}")
+        logger.info(f"Draft selected user_id={interaction.user.id} command={self.view.cmd}")
         match self.view.cmd:
             case MsgCommand.LINK:
                 await self.view.open_link_selector(interaction, None)
@@ -511,7 +591,9 @@ class _DraftSelectButton(ui.Button["TrackedMessageSelectView"]):
 class TrackedMessageSelectView(ui.View):
     """View to pick a tracked message or draft before running message commands."""
 
-    def __init__(
+    interaction_check = right_check(logger, "msg.select", MESSAGE_ROLES)
+
+    def __init__(  # noqa: PLR0913 - keyword-only options; group them past eight
         self,
         cog: MessageManagement,
         tracked_messages: list[TrackedMessage],
@@ -597,7 +679,8 @@ class TrackedMessageSelectView(ui.View):
             return
 
         logger.info(
-            f"Open link selector user={interaction.user} guild_id={interaction.guild.id} target_message_id={target_message_id} "
+            f"Open link selector user_id={interaction.user.id} guild_id={interaction.guild.id} "
+            f"target_message_id={target_message_id} "
             f"emoji={self.emoji}",
         )
         target_label = "le brouillon" if target_message_id is None else f"le message `{target_message_id}`"
@@ -715,13 +798,16 @@ class _UnlinkReactionButton(ui.Button["_UnlinkReactionSelectView"]):
 
         target_label = self.view.target.message_id if isinstance(self.view.target, TrackedMessage) else "draft"
         logger.info(
-            f"Unlink reaction selected user={interaction.user} target={target_label} reaction_index={self.reaction_index}",
+            f"Unlink reaction selected user_id={interaction.user.id} target={target_label} "
+            f"reaction_index={self.reaction_index}",
         )
         await self.view.remove_link(interaction, self.reaction_index)
 
 
 class _UnlinkReactionSelectView(ui.View):
     """View to pick which reaction action to remove from a tracked message."""
+
+    interaction_check = right_check(logger, "msg.unlink_reaction", MESSAGE_ROLES)
 
     def __init__(self, cog: MessageManagement, target: TrackedMessage | MessageDraft) -> None:
         """Initialize the unlink reaction select view.
@@ -772,6 +858,9 @@ class _UnlinkReactionSelectView(ui.View):
     async def remove_link(self, interaction: Interaction, reaction_index: int) -> None:
         """Handle the removal of a reaction action.
 
+        The view stays open as long as its message, so it removes the action it showed from what is stored
+        now: its own copy may be older than a link a colleague added, a stop or a new draft.
+
         Args:
             interaction (Interaction): The Discord interaction context.
             reaction_index (int): The index of the reaction action to remove.
@@ -779,31 +868,39 @@ class _UnlinkReactionSelectView(ui.View):
         guild = interaction.guild
         assert guild is not None
 
-        if reaction_index >= len(self.target.reactions):
+        shown = self.reactions[reaction_index]
+        if isinstance(self.target, MessageDraft):
+            current = self.cog.get_draft(guild.id)
+        else:
+            current = self.cog.get_tracked_message(guild.id, self.target.message_id)
+        if current is None:
+            await interaction.response.send_message(ErrorMessages.EXPIRED_VIEW_MESSAGE, ephemeral=True)
+            return
+        if shown not in current.reactions:
             await interaction.response.edit_message(content="Action introuvable.", embed=None)
             return
 
-        removed = self.target.reactions.pop(reaction_index)
-        if isinstance(self.target, MessageDraft):
-            self.cog.set_draft(guild.id, self.target)
+        current.reactions.remove(shown)
+        if isinstance(current, MessageDraft):
+            self.cog.set_draft(guild.id, current)
             target_label = "le brouillon"
         else:
-            self.cog.set_tracked_message(guild.id, self.target)
-            target_label = f"le message {self.target.message_id}"
-            if removed.emoji not in [ev.emoji for ev in self.target.reactions]:
-                channel = await guild.fetch_channel(self.target.channel_id)
+            self.cog.set_tracked_message(guild.id, current)
+            target_label = f"le message {current.message_id}"
+            if shown.emoji not in [ev.emoji for ev in current.reactions]:
+                channel = await guild.fetch_channel(current.channel_id)
                 if not isinstance(channel, TextChannel):
                     return
                 try:
-                    msg = await channel.fetch_message(self.target.message_id)
+                    msg = await channel.fetch_message(current.message_id)
                 except Exception:
-                    logger.exception(f"Tracked message {self.target.message_id} no longer accessible.")
+                    logger.exception(f"Tracked message {current.message_id} no longer accessible.")
                     return
-                await msg.remove_reaction(removed.emoji, self.cog.bot.user)  # type: ignore[arg-type]
-        logger.info(f"Removed reaction action {removed.emoji} ({removed.action_type}) on {target_label} in guild {guild.id}")
+                await msg.remove_reaction(shown.emoji, self.cog.bot.user)  # type: ignore[arg-type]
+        logger.info(f"Removed reaction action {shown.emoji} ({shown.action_type}) on {target_label} in guild {guild.id}")
 
         await interaction.response.edit_message(
-            content=f"Action retirée de {target_label} : {removed.emoji} : {self.cog.format_reaction_action(removed)}",
+            content=f"Action retirée de {target_label} : {shown.emoji} : {self.cog.format_reaction_action(shown)}",
             view=None,
             embed=None,
         )
@@ -856,10 +953,7 @@ class _SuggestionModal(ui.Modal, title="Envoyer une suggestion"):
         """
         config = SUGGESTION_OPTIONS[self.recipient_key]
         suggestion_text = self.suggestion_input.value
-        user_label = interaction.user if not self.anonymous_flag else "Anonymous"
-        logger.info(
-            f"[{config.command_name}]: user={user_label} suggestion_text={suggestion_text}",
-        )
+        logger.info(f"[{config.command_name}]: suggestion submitted")
 
         assert interaction.guild is not None
         author = interaction.user
@@ -872,32 +966,31 @@ class _SuggestionModal(ui.Modal, title="Envoyer une suggestion"):
         )
         if not self.anonymous_flag:
             embed.set_author(name=author.display_name, icon_url=author.display_avatar.url)
-            embed.add_field(name="Utilisateur·ice", value=author.mention, inline=False)
+            embed.add_field(name="Utilisateur", value=author.mention, inline=False)
         else:
             embed.set_author(
                 name="Anonymous",
                 icon_url=ANONYMOUS_ICON_URL,
             )
 
-        success = await self._send_suggestion(interaction.guild, embed, config, author.id if not self.anonymous_flag else None)
+        success = await self._send_suggestion(interaction.guild, embed, config)
 
         if not success:
             await interaction.response.send_message(config.error_message, ephemeral=True)
             return
 
-        logger.info(f"Suggestion submitted guild_id={interaction.guild.id} user={user_label} command={config.command_name}")
+        logger.info(f"Suggestion submitted guild_id={interaction.guild.id} command={config.command_name}")
 
         await interaction.response.edit_message(content=config.success_message, view=None)
 
     @staticmethod
-    async def _send_suggestion(guild: Guild, embed: Embed, config: SuggestionConfig, user_id: int | None) -> bool:
+    async def _send_suggestion(guild: Guild, embed: Embed, config: SuggestionConfig) -> bool:
         """Send a suggestion to responsible members and channel.
 
         Args:
             guild (Guild): The guild where the suggestion is made.
             embed (Embed): The suggestion embed to send.
             config (SuggestionConfig): The suggestion configuration.
-            user_id (int | None): The ID of the user making the suggestion.
 
         Returns:
             bool: True if at least one recipient received the suggestion, False otherwise.
@@ -917,7 +1010,7 @@ class _SuggestionModal(ui.Modal, title="Envoyer une suggestion"):
             try:
                 await channel.send(embed=embed)
             except Exception:
-                logger.exception(f"Failed to send suggestion from user {user_id or 'Anonymous'} to channel {channel.id}.")
+                logger.exception(f"Failed to send suggestion to channel {channel.id}.")
 
         return True
 
@@ -935,6 +1028,17 @@ class SuggestionView(ui.View):
         self.cog = cog
         self.selected_recipient: str | None = None
         self.anonymous: bool = False
+        self._render_recipient_options()
+
+    def _render_recipient_options(self) -> None:
+        """Give this view its own options, with the chosen recipient marked as default.
+
+        Rebuilt per view so that one member's choice stays in their view, whatever discord.py copies.
+        """
+        self.recipient_select.options = [
+            SelectOption(label=config.label, value=key, default=key == self.selected_recipient)
+            for key, config in SUGGESTION_OPTIONS.items()
+        ]
 
     @ui.select(
         placeholder="Choisir le destinataire...",
@@ -962,6 +1066,7 @@ class SuggestionView(ui.View):
         self.anonymous = not self.anonymous
         logger.debug(f"Suggestion anonymity toggled anonymous={self.anonymous}")
         button.label = "Afficher mon nom" if self.anonymous else "Masquer mon nom"
+        self._render_recipient_options()
         await interaction.response.edit_message(view=self)
 
     @ui.button(label="Rédiger la suggestion", style=ButtonStyle.primary)
@@ -978,10 +1083,6 @@ class SuggestionView(ui.View):
 
         assert interaction.message is not None
 
-        user_label = interaction.user if not self.anonymous else "Anonymous"
-        logger.info(
-            f"Opening suggestion modal user={user_label} recipient_key={self.selected_recipient} anonymous={self.anonymous}",
-        )
         modal = _SuggestionModal(
             cog=self.cog,
             recipient_key=self.selected_recipient,

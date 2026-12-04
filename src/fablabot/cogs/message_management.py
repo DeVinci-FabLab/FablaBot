@@ -1,20 +1,21 @@
-﻿"""Message management commands for Discord Bot. Provides slash commands for sending and managing messages."""
+"""Message management commands for Discord Bot. Provides slash commands for sending and managing messages."""
 
 from __future__ import annotations
 
 import contextlib
 from copy import copy
 import csv
-from datetime import datetime, timedelta
+from datetime import datetime
 import io
 import logging
-from pathlib import Path
 import random
 import re
-from typing import Any
+import sqlite3
+from typing import TYPE_CHECKING
 from warnings import deprecated
 
 from discord import (
+    ButtonStyle,
     CategoryChannel,
     DMChannel,
     Embed,
@@ -33,37 +34,45 @@ from discord import (
     Thread,
     VoiceChannel,
     app_commands,
+    ui,
 )
 from discord.ext import commands
 
-from fablabot.helpers.constants import ADMIN_ROLES, PARIS_TZ, ErrorMessages, RoleNames
-from fablabot.helpers.help_messages import build_help_message
+from fablabot.helpers.access import EVERYONE, AnyRole, ServerPermission, access
+from fablabot.helpers.constants import MESSAGE_DM_ROLES as _DM_ROLES
+from fablabot.helpers.constants import MESSAGE_ROLES as ALLOWED_ROLES
+from fablabot.helpers.constants import PARIS_TZ, ErrorMessages, retention_cutoff, staff_default_permissions
 from fablabot.helpers.reaction_log import ReactionLogManager
-from fablabot.helpers.state_store import JsonStateStore
+from fablabot.helpers.safe_discord_operations import retract_unsaved_post
 from fablabot.helpers.utils import (
+    RIGHT_LOST_MESSAGE,
+    RefusalKind,
+    counted,
     ensure_command_context,
     get_members_by_role,
     is_valid_emoji,
+    log_refusal,
     log_request,
     send_dm_to_member,
 )
 from fablabot.models.common import ReactionAction, ReactionEvent
 from fablabot.models.message import EASTER_EGGS, EASTER_EGGS_ENABLED, MessageDraft, MsgCommand, MsgReactionEvent, TrackedMessage
+from fablabot.services import messages
 from fablabot.ui import mui
+
+if TYPE_CHECKING:
+    from fablabot.main import Fablabot
 
 logger = logging.getLogger(__name__)
 
-MESSAGES_STATE_FILE = Path("data/messages_state.json")
-REACTION_LOG_RETENTION = timedelta(days=30)
-ALLOWED_ROLES = ADMIN_ROLES | {RoleNames.BUREAU}
-MAIN_GUILD_ID = 1073721836782755862
+_ACCESS = AnyRole(ALLOWED_ROLES)
+_DM_ACCESS = AnyRole(_DM_ROLES)
 
 
 class MessageManagement(commands.Cog):
     """Cog handling message tracking, reaction automation, and quick messaging workflows.
 
     Commands:
-        - /msg help: Display help for message management commands.
         - /msg clear: Clear the current channel of its last messages.
         - /msg dm: Send a direct message to multiple users.
         - /msg start: Create or overwrite a message draft via a modal.
@@ -72,6 +81,7 @@ class MessageManagement(commands.Cog):
         - /msg unlink_reaction: Unlink an action linked to a reaction.
         - /msg list: List active trackings.
         - /msg stop: Stop tracking.
+        - /msg edit: Edit the draft's text, keeping its reactions.
         - /msg preview: Preview the current draft.
         - /msg publish: Publish the draft to a channel.
         - /msg export: Export reaction history of a tracked message.
@@ -85,17 +95,16 @@ class MessageManagement(commands.Cog):
         msg_group (app_commands.Group): Command group for message management.
     """
 
-    def __init__(self, bot: commands.Bot) -> None:
+    def __init__(self, bot: Fablabot) -> None:
         """Initialize the cog and register its command groups.
 
         Args:
-            bot (commands.Bot): The bot instance.
+            bot (Fablabot): The bot instance.
         """
         self.bot = bot
-        self._state_store = JsonStateStore(logger, MESSAGES_STATE_FILE)
         self._reaction_logs = ReactionLogManager(
-            self._state_store,
-            retention=REACTION_LOG_RETENTION,
+            "message",
+            retention=retention_cutoff,
             logger=logger,
         )
         self._reaction_logs.purge_all()
@@ -103,47 +112,15 @@ class MessageManagement(commands.Cog):
 
     # region ====== Message Slash Commands Group ======
 
-    msg_group = app_commands.Group(name="msg", description="Gestion des messages")
+    msg_group = app_commands.Group(
+        name="msg", description="Gestion des messages", default_permissions=staff_default_permissions()
+    )
 
     @msg_group.command(
-        name="help",
-        description="Afficher l'aide sur les commandes message.",
+        name="clear",
+        description="Nettoie le salon actuel de ses derniers messages.",
+        extras=access(ServerPermission("manage_messages")),
     )
-    @app_commands.describe(show="Afficher l'aide publiquement ou non")
-    async def msg_help(self, interaction: Interaction, *, show: bool = False) -> None:
-        """Display help for message management commands.
-
-        Args:
-            interaction (Interaction): The Discord interaction context.
-            show (bool): Whether to show the help publicly or not.
-        """
-        help_message = build_help_message(
-            "Commandes de gestion des messages",
-            "msg",
-            [
-                ("clear [messages]", "Nettoyer les derniers messages du salon (par défaut 5)"),
-                ("dm <message>", "Envoyer un message privé à plusieurs utilisateurs sélectionnés"),
-                ("start", "Créer ou remplacer le brouillon via un modal"),
-                ("follow <channel> <message>", "Ajouter le suivi sur un message existant (ID ou lien)"),
-                (
-                    "link_reaction <message> <emoji>",
-                    "Associer une réaction à une action automatisée (DM utilisateur/rôle ou message salon)",
-                ),
-                ("unlink_reaction", "Retirer une action liée à une réaction (sélection via une vue)"),
-                ("list", "Lister les messages suivis et leurs réactions"),
-                ("preview", "Prévisualiser le brouillon en cours"),
-                ("publish <channel>", "Publier le brouillon et activer le suivi"),
-                ("export [message]", "Exporter l'historique des réactions d'un message suivi"),
-                ("stop", "Arrêter le suivi d'un message (sélection via une vue)"),
-            ],
-            footer=(
-                "Actions supportées : `user_dm` (DM la personne qui réagit), "
-                "`role_dm` (DM les membres d'un rôle), `channel` (message dans un salon cible)"
-            ),
-        )
-        await interaction.response.send_message(help_message, ephemeral=not show)
-
-    @msg_group.command(name="clear", description="Nettoie le salon actuel de ses derniers messages.")
     @app_commands.describe(messages="Le nombre de messages à supprimer (par défaut 5)")
     async def msg_clear(self, interaction: Interaction, *, messages: app_commands.Range[int, 1, 50] = 5) -> None:
         """Clears the current channel of its last messages.
@@ -159,15 +136,16 @@ class MessageManagement(commands.Cog):
             ForumChannel | CategoryChannel | DMChannel | GroupChannel | None,
         )
         if not interaction.permissions.manage_messages:
-            logger.warning(f"Insufficient permissions for manage_messages: {interaction.user}")
+            logger.warning(f"Insufficient permissions for manage_messages: user_id={interaction.user.id}")
             await interaction.response.send_message(ErrorMessages.NO_PERMISSION_MANAGE_MESSAGES, ephemeral=True)
             return
 
-        from fablabot.guild_config import get_commands_channel_id, get_log_channel_id
+        from fablabot.guild_config import get_commands_channel_id
+        from fablabot.helpers.log_channels import is_log_channel
 
         if (
             interaction.channel.name.endswith("_bot")
-            or get_log_channel_id() == interaction.channel.id
+            or is_log_channel(interaction.guild.id, interaction.channel.id)
             or get_commands_channel_id(interaction.guild.id) == interaction.channel.id
         ):
             logger.warning(f"Attempt to clear {interaction.channel.name} channel")
@@ -192,6 +170,7 @@ class MessageManagement(commands.Cog):
 
     @msg_group.command(
         name="dm",
+        extras=access(_DM_ACCESS),
         description="Envoie un message privé à plusieurs utilisateurs via un sélecteur.",
     )
     async def msg_dm(self, interaction: Interaction) -> None:
@@ -201,13 +180,213 @@ class MessageManagement(commands.Cog):
             interaction (Interaction): The Discord interaction context.
             message (str): The message content to send.
         """
-        if not await ensure_command_context(logger, "message.dm", interaction, required_roles={RoleNames.BUREAU}):
+        if not await ensure_command_context(logger, "message.dm", interaction, required_roles=_DM_ROLES):
             return
 
         await interaction.response.send_modal(mui.BulkDMModal(self))
 
     @msg_group.command(
+        name="purge",
+        description="Supprime les messages d'un utilisateur (ADMIN ONLY)",
+        extras=access(ServerPermission("administrator")),
+    )
+    @app_commands.describe(
+        user="Utilisateur à purger (OBLIGATOIRE)",
+        count="Nombre de messages à supprimer (1-1000)",
+        channel="Canal spécifique (optionnel, sinon canal actuel)",
+        all_channels="Purger dans TOUS les canaux?",
+        reason="Raison de la suppression",
+    )
+    async def msg_purge(  # noqa: PLR0912, PLR0913, PLR0915 - one parameter per option; split once purge has tests
+        self,
+        interaction: Interaction,
+        *,
+        user: Member,
+        count: app_commands.Range[int, 1, 1000],
+        channel: TextChannel | None = None,
+        all_channels: bool = False,
+        reason: str = "Non spécifiée",
+    ) -> None:
+        """Purge messages from a specific user with counting.
+
+        Args:
+            interaction (Interaction): The Discord interaction context.
+            user (Member): User whose messages to purge (MANDATORY).
+            count (int): Number of messages to purge per channel.
+            channel (TextChannel | None): Optional specific channel.
+            all_channels (bool): If True, purge from ALL text channels.
+            reason (str): Reason for the purge.
+        """
+        log_request(
+            logger,
+            "message.purge",
+            interaction,
+            user=user,
+            count=count,
+            channel=channel,
+            all_channels=all_channels,
+        )
+
+        if not interaction.permissions.administrator:
+            logger.warning(f"Non-admin user_id={interaction.user.id} tried to purge messages")
+            await interaction.response.send_message(
+                "Seuls les administrateurs peuvent utiliser cette commande",
+                ephemeral=True,
+            )
+            return
+
+        assert interaction.guild is not None
+
+        target_channels: list[TextChannel] = []
+
+        if all_channels:
+            target_channels = [ch for ch in interaction.guild.text_channels if isinstance(ch, TextChannel)]
+        elif channel:
+            target_channels = [channel]
+        else:
+            assert isinstance(interaction.channel, TextChannel)
+            target_channels = [interaction.channel]
+
+        await interaction.response.send_message("Comptage des messages...", ephemeral=True)
+
+        total_found = 0
+        channel_counts: dict[str, int] = {}
+
+        for target_ch in target_channels:
+            count_in_channel = 0
+            async for msg in target_ch.history(limit=None):
+                if msg.author == user:
+                    count_in_channel += 1
+            channel_counts[target_ch.name] = count_in_channel
+            total_found += count_in_channel
+
+        if all_channels:
+            channel_info = f"{len(target_channels)} canaux"
+        else:
+            channel_info = target_channels[0].mention if target_channels else "Unknown"
+
+        confirm_embed = Embed(
+            title="Confirmation de suppression",
+            description=f"Supprimer jusqu'à {count} messages de {user.mention} dans {channel_info}?",
+            color=0xFF6B6B,
+        )
+
+        def fit_field_value(text: str, limit: int = 1024) -> str:
+            if len(text) <= limit:
+                return text
+            return text[: limit - 3] + "..."
+
+        if all_channels or len(target_channels) > 1:
+            count_text = "\n".join([f"{ch}: {c} messages" for ch, c in channel_counts.items()])
+            confirm_embed.add_field(
+                name="Comptage par canal",
+                value=fit_field_value(count_text),
+                inline=False,
+            )
+        else:
+            confirm_embed.add_field(name="Messages trouvés", value=str(total_found), inline=False)
+
+        confirm_embed.add_field(name="Raison", value=fit_field_value(reason), inline=False)
+
+        if all_channels:
+            confirm_embed.add_field(name="ATTENTION", value="Opération sur TOUS les canaux!", inline=False)
+
+        confirm_embed.set_footer(text=f"Par {interaction.user}")
+
+        class ConfirmView(ui.View):
+            def __init__(self):
+                super().__init__()
+                self.confirmed = False
+
+            @ui.button(label="Confirmer", style=ButtonStyle.green)
+            async def confirm_button(self, button_interaction: Interaction, _button: ui.Button) -> None:
+                if button_interaction.user != interaction.user:
+                    await button_interaction.response.send_message("Vous n'êtes pas autorisé", ephemeral=True)
+                    return
+                # The caller may have lost the permission, or the server its place in the allow-list, since the command.
+                client: Fablabot = button_interaction.client  # pyright: ignore[reportAssignmentType]  # the only client
+                refusal = None
+                if not client.guild_access.is_served(button_interaction.guild_id):
+                    refusal = (RefusalKind.SERVER_NOT_SERVED, ErrorMessages.GUILD_NOT_ALLOWED)
+                elif button_interaction.guild_id != interaction.guild_id or not button_interaction.permissions.administrator:
+                    refusal = (RefusalKind.RIGHT_LOST, RIGHT_LOST_MESSAGE)
+                if refusal is not None:
+                    log_refusal(logger, "message.purge", button_interaction, refusal[0])
+                    await button_interaction.response.send_message(refusal[1], ephemeral=True)
+                    self.stop()
+                    return
+                self.confirmed = True
+                await button_interaction.response.defer()
+                self.stop()
+
+            @ui.button(label="Annuler", style=ButtonStyle.red)
+            async def cancel_button(self, button_interaction: Interaction, _button: ui.Button) -> None:
+                if button_interaction.user != interaction.user:
+                    await button_interaction.response.send_message("Vous n'êtes pas autorisé", ephemeral=True)
+                    return
+                self.confirmed = False
+                await button_interaction.response.defer()
+                self.stop()
+
+        view = ConfirmView()
+        await interaction.followup.send(embed=confirm_embed, view=view, ephemeral=True)
+
+        try:
+            await view.wait()
+        except Exception:
+            logger.exception("Error waiting for purge confirmation")
+            return
+
+        if not view.confirmed:
+            await interaction.followup.send("Suppression annulée", ephemeral=True)
+            return
+
+        await interaction.followup.send("Suppression en cours...", ephemeral=True)
+
+        total_deleted = 0
+
+        try:
+
+            def check(msg):
+                return msg.author == user
+
+            for target_ch in target_channels:
+                try:
+                    deleted = await target_ch.purge(
+                        limit=count,
+                        check=check,
+                        reason=f"Purge by {interaction.user}: {reason}",
+                    )
+                    total_deleted += len(deleted)
+                    logger.info(f"Purged {len(deleted)} messages from target_id={user.id} in {target_ch.name}")
+                except HTTPException as e:
+                    logger.warning(f"Could not purge {target_ch.name}: {e}")
+                    continue
+
+            success_embed = Embed(
+                title="Suppression complétée",
+                description=counted(total_deleted, "message supprimé", "messages supprimés"),
+                color=0x51CF66,
+            )
+            success_embed.add_field(name="Utilisateur", value=user.mention, inline=True)
+            success_embed.add_field(name="Canaux", value=str(len(target_channels)), inline=True)
+            success_embed.add_field(name="Raison", value=reason, inline=False)
+            success_embed.set_footer(text=f"Par {interaction.user}")
+
+            await interaction.followup.send(embed=success_embed, ephemeral=True)
+
+            logger.info(
+                f"Purged {total_deleted} messages from target_id={user.id} in {len(target_channels)} channel(s) "
+                f"(guild: {interaction.guild.id}) by user_id={interaction.user.id}"
+            )
+
+        except Exception as e:
+            logger.exception("Error during purge")
+            await interaction.followup.send(f"Erreur: {e!s}", ephemeral=True)
+
+    @msg_group.command(
         name="start",
+        extras=access(_ACCESS),
         description="Démarrer/écraser un brouillon de message (modal).",
     )
     async def msg_start(self, interaction: Interaction) -> None:
@@ -221,7 +400,23 @@ class MessageManagement(commands.Cog):
 
         await interaction.response.send_modal(mui.StartMessageModal(self))
 
-    @msg_group.command(name="follow", description="Démarrer le suivi sur un message déjà envoyé.")
+    @msg_group.command(name="edit", extras=access(_ACCESS), description="Modifier le texte du brouillon, réactions gardées.")
+    async def msg_edit(self, interaction: Interaction) -> None:
+        """Edit the draft's text in a form filled with it, keeping its reactions.
+
+        Args:
+            interaction (Interaction): The Discord interaction context.
+        """
+        if not await ensure_command_context(logger, "msg.edit", interaction, required_roles=ALLOWED_ROLES):
+            return
+        assert interaction.guild is not None
+        draft = self.get_draft(interaction.guild.id)
+        if draft is None:
+            await interaction.response.send_message("Aucun brouillon : commence-le avec `/msg start`.", ephemeral=True)
+            return
+        await interaction.response.send_modal(mui.EditMessageModal(self, draft.content))
+
+    @msg_group.command(name="follow", description="Démarrer le suivi sur un message déjà envoyé.", extras=access(_ACCESS))
     @app_commands.describe(
         channel="Salon dans lequel se trouve le message",
         message="ID du message ou lien complet",
@@ -245,7 +440,7 @@ class MessageManagement(commands.Cog):
 
         message_id = self._parse_message_id(message)
         if message_id is None:
-            logger.warning(f"Invalid message id provided to /msg follow by {interaction.user}")
+            logger.warning(f"Invalid message id provided to /msg follow by user_id={interaction.user.id}")
             await interaction.response.send_message(ErrorMessages.INVALID_MESSAGE_ID, ephemeral=True)
             return
 
@@ -259,23 +454,22 @@ class MessageManagement(commands.Cog):
         assert interaction.guild is not None
         draft = self.get_draft(interaction.guild.id)
         migrated_reactions: list[MsgReactionEvent] = []
-        if draft and draft.reactions:
-            for reaction in draft.reactions:
-                cloned = copy(reaction)
-                cloned.message_id = fetched.id
-                migrated_reactions.append(cloned)
-            draft.reactions.clear()
-            self.set_draft(interaction.guild.id, draft)
+        for reaction in draft.reactions if draft else []:
+            cloned = copy(reaction)
+            cloned.message_id = fetched.id
+            migrated_reactions.append(cloned)
 
+        # Following a message again adds to its links; saving it with only the draft's would delete the others.
+        already = self.get_tracked_message(interaction.guild.id, fetched.id)
         tracked = TrackedMessage(
             message_id=fetched.id,
             channel_id=channel.id,
             content=fetched.content or "(contenu vide ou embed)",
-            reactions=migrated_reactions,
+            reactions=[*(already.reactions if already else []), *migrated_reactions],
             created_by=interaction.user.id,
             created_at_iso=datetime.now(PARIS_TZ).isoformat(),
         )
-        self.set_tracked_message(interaction.guild.id, tracked)
+        messages.track_from_draft(interaction.guild.id, tracked, keep_text=True)
         if migrated_reactions:
             await self._sync_reactions_on_message(interaction.guild.id, tracked)
 
@@ -285,10 +479,12 @@ class MessageManagement(commands.Cog):
         )
         await interaction.response.send_message(
             f"Suivi démarré sur le message `{fetched.id}` dans {channel.mention}.\n"
-            f"{len(migrated_reactions)} réaction(s) importée(s) depuis le brouillon.",
+            f"{counted(len(migrated_reactions), 'réaction importée', 'réactions importées')} depuis le brouillon.",
         )
 
-    @msg_group.command(name="link_reaction", description="Associer une réaction à une action automatisée.")
+    @msg_group.command(
+        name="link_reaction", description="Associer une réaction à une action automatisée.", extras=access(_ACCESS)
+    )
     @app_commands.describe(emoji="Emoji déclencheur")
     async def msg_link_reaction(
         self,
@@ -337,6 +533,7 @@ class MessageManagement(commands.Cog):
 
     @msg_group.command(
         name="unlink_reaction",
+        extras=access(_ACCESS),
         description="Retirer une action associée à une réaction sur un message suivi.",
     )
     async def msg_unlink_reaction(self, interaction: Interaction) -> None:
@@ -375,6 +572,7 @@ class MessageManagement(commands.Cog):
 
     @msg_group.command(
         name="list",
+        extras=access(_ACCESS),
         description="Lister les messages actuellement suivis.",
     )
     async def msg_list(self, interaction: Interaction) -> None:
@@ -423,6 +621,7 @@ class MessageManagement(commands.Cog):
 
     @msg_group.command(
         name="preview",
+        extras=access(_ACCESS),
         description="Prévisualiser le brouillon courant.",
     )
     async def msg_preview(self, interaction: Interaction) -> None:
@@ -455,6 +654,7 @@ class MessageManagement(commands.Cog):
 
     @msg_group.command(
         name="publish",
+        extras=access(_ACCESS),
         description="Publier le brouillon dans un salon et activer le suivi.",
     )
     @app_commands.describe(channel="Salon cible pour la publication")
@@ -490,12 +690,17 @@ class MessageManagement(commands.Cog):
             )
             return
 
-        updated_reactions: list[MsgReactionEvent] = []
-        for reaction in draft.reactions:
-            cloned = copy(reaction)
-            cloned.message_id = msg.id
-            updated_reactions.append(cloned)
-        if updated_reactions:
+        try:
+            # The draft may have changed while the post went out; the read and the write have no await between them.
+            # The links on it now go with the post. A text written meanwhile is a new draft (`/msg start` empties the
+            # links): it stays as it is, and the post keeps the links it was sent with.
+            current = self.get_draft(interaction.guild.id) or draft
+            text_changed = current.content != draft.content
+            updated_reactions: list[MsgReactionEvent] = []
+            for reaction in (draft if text_changed else current).reactions:
+                cloned = copy(reaction)
+                cloned.message_id = msg.id
+                updated_reactions.append(cloned)
             tracked = TrackedMessage(
                 message_id=msg.id,
                 channel_id=channel.id,
@@ -504,20 +709,30 @@ class MessageManagement(commands.Cog):
                 created_by=interaction.user.id,
                 created_at_iso=datetime.now(PARIS_TZ).isoformat(),
             )
-            self.set_tracked_message(interaction.guild.id, tracked)
-
+            if updated_reactions and text_changed:
+                messages.save_tracked(interaction.guild.id, tracked)
+            elif updated_reactions:
+                messages.track_from_draft(interaction.guild.id, tracked, keep_text=False)
+            elif not text_changed:
+                self._clear_draft(interaction.guild.id)
+        except sqlite3.Error:
+            logger.exception(f"Message {msg.id} not saved in guild {interaction.guild.id}; retracting it.")
+            await interaction.response.send_message(await retract_unsaved_post(logger, msg), ephemeral=True)
+            return
+        if updated_reactions:
             await self._sync_reactions_on_message(interaction.guild.id, tracked)
-        self._clear_draft(interaction.guild.id)
 
         logger.info(
             f"Published message {msg.id} in guild {interaction.guild.id} with {len(updated_reactions)} reaction actions",
         )
         await interaction.response.send_message(
-            f"Message publié dans {channel.mention} (ID `{msg.id}`) avec {len(updated_reactions)} réaction(s) configurée(s).",
+            f"Message publié dans {channel.mention} (ID `{msg.id}`) avec "
+            f"{counted(len(updated_reactions), 'réaction configurée', 'réactions configurées')}.",
         )
 
     @msg_group.command(
         name="export",
+        extras=access(_ACCESS),
         description="Exporter l'historique des réactions d'un message suivi.",
     )
     async def msg_export(self, interaction: Interaction) -> None:
@@ -554,6 +769,7 @@ class MessageManagement(commands.Cog):
 
     @msg_group.command(
         name="stop",
+        extras=access(_ACCESS),
         description="Arrêter le suivi d'un message.",
     )
     async def msg_stop(self, interaction: Interaction) -> None:
@@ -591,7 +807,11 @@ class MessageManagement(commands.Cog):
 
     # region ====== Suggestion Slash Command ======
 
-    @app_commands.command(name="suggest", description="Envoyer une suggestion (choisir destinataire, texte, anonymat)")
+    @app_commands.command(
+        name="suggest",
+        extras=access(EVERYONE),
+        description="Envoyer une suggestion (choisir destinataire, texte, anonymat)",
+    )
     async def suggest(self, interaction: Interaction) -> None:
         """Single command entrypoint for sending suggestions via a small interactive flow.
 
@@ -600,7 +820,14 @@ class MessageManagement(commands.Cog):
         Args:
             interaction (Interaction): The Discord interaction context.
         """
-        await ensure_command_context(logger, "suggest", interaction, enforce_commands_channel=False)
+        if not await ensure_command_context(
+            logger,
+            "suggest",
+            interaction,
+            enforce_commands_channel=False,
+            log_identity=False,
+        ):
+            return
         view = mui.SuggestionView(self)
         await interaction.response.send_message(
             "Veuillez choisir le destinataire et si vous souhaitez rester anonyme, puis cliquez sur 'Rédiger la suggestion'.",
@@ -623,7 +850,7 @@ class MessageManagement(commands.Cog):
             return
         if msg.author.bot:
             return
-        if not msg.guild or msg.guild.id != MAIN_GUILD_ID:
+        if not msg.guild or not self.bot.guild_access.is_served(msg.guild.id):
             return
         if not isinstance(msg.channel, TextChannel | VoiceChannel | StageChannel | Thread):
             return
@@ -637,7 +864,7 @@ class MessageManagement(commands.Cog):
                 if egg.reaction:
                     with contextlib.suppress(Exception):
                         await msg.add_reaction(egg.reaction)
-                logger.info(f"Easter egg triggered by {msg.author} in {msg.channel}: {egg.keywords}")
+                logger.info(f"Easter egg triggered by author_id={msg.author.id} in {msg.channel}: {egg.keywords}")
 
                 break
 
@@ -648,7 +875,7 @@ class MessageManagement(commands.Cog):
         Args:
             payload (RawReactionActionEvent): The raw reaction add event payload.
         """
-        if payload.guild_id is None:
+        if payload.guild_id is None or not self.bot.guild_access.is_served(payload.guild_id):
             return
         guild = self.bot.get_guild(payload.guild_id)
         if guild is None:
@@ -660,7 +887,7 @@ class MessageManagement(commands.Cog):
         if member is None or member.bot:
             return
 
-        tracked = self._get_tracked_message(payload.guild_id, payload.message_id)
+        tracked = self.get_tracked_message(payload.guild_id, payload.message_id)
         if tracked is None:
             return
 
@@ -675,19 +902,23 @@ class MessageManagement(commands.Cog):
             except Exception:
                 logger.exception(
                     f"Failed to execute reaction action {action.action_type} for emoji {emoji_str} "
-                    f"on message {payload.message_id} by {member}",
+                    f"on message {payload.message_id} by member_id={member.id}",
                 )
-            self._reaction_logs.append(
-                guild.id,
-                ReactionEvent(
-                    message_id=payload.message_id,
-                    user_id=member.id,
-                    user_name=member.display_name,
-                    emoji=emoji_str,
-                    action=ReactionAction.ADD,
-                    ts_iso=datetime.now(PARIS_TZ).isoformat(),
-                ),
-            )
+            try:
+                self._reaction_logs.append(
+                    guild.id,
+                    ReactionEvent(
+                        message_id=payload.message_id,
+                        user_id=member.id,
+                        user_name=member.display_name,
+                        emoji=emoji_str,
+                        action=ReactionAction.ADD,
+                        ts_iso=datetime.now(PARIS_TZ).isoformat(),
+                    ),
+                )
+            except sqlite3.Error:
+                # Only the history line is lost: the member's other actions must still run.
+                logger.exception(f"Reaction history line not written guild_id={guild.id} message_id={payload.message_id}")
 
     # endregion Listeners
 
@@ -750,17 +981,9 @@ class MessageManagement(commands.Cog):
 
     def _get_tracked_messages(self, guild_id: int) -> dict[int, TrackedMessage]:
         """Retrieve all tracked messages for a guild."""
-        guild_state = self._state_store.ensure_guild(guild_id)
-        tracked_raw = guild_state.get("tracked", {}) or {}
-        tracked: dict[int, TrackedMessage] = {}
-        for msg_id_str, payload in tracked_raw.items():
-            try:
-                tracked[int(msg_id_str)] = TrackedMessage.from_dict(payload)
-            except Exception:
-                logger.warning(f"Ignoring invalid tracked message payload for guild {guild_id}: {payload}")
-        return tracked
+        return messages.tracked_messages(guild_id)
 
-    def _get_tracked_message(self, guild_id: int, message_id: int) -> TrackedMessage | None:
+    def get_tracked_message(self, guild_id: int, message_id: int) -> TrackedMessage | None:
         """Retrieve a specific tracked message for a guild."""
         return self._get_tracked_messages(guild_id).get(message_id)
 
@@ -783,10 +1006,7 @@ class MessageManagement(commands.Cog):
             guild_id (int): The ID of the guild.
             tracked (TrackedMessage): The tracked message to set or update.
         """
-        guild_state = self._state_store.ensure_guild(guild_id)
-        tracked_map = guild_state.setdefault("tracked", {})
-        tracked_map[str(tracked.message_id)] = tracked.to_dict()
-        self._state_store.set_guild(guild_id, guild_state)
+        messages.save_tracked(guild_id, tracked)
 
     def remove_tracked_message(self, guild_id: int, message_id: int) -> bool:
         """Remove a tracked message for a guild.
@@ -798,14 +1018,7 @@ class MessageManagement(commands.Cog):
         Returns:
             bool: True if the message was removed, False if it was not found.
         """
-        guild_state = self._state_store.ensure_guild(guild_id)
-        tracked_map: dict[str, Any] = guild_state.get("tracked") or {}
-        if str(message_id) not in tracked_map:
-            return False
-        tracked_map.pop(str(message_id), None)
-        guild_state["tracked"] = tracked_map
-        self._state_store.set_guild(guild_id, guild_state)
-        return True
+        return messages.remove_tracked(guild_id, message_id)
 
     def get_draft(self, guild_id: int) -> MessageDraft | None:
         """Retrieve the message draft for a guild.
@@ -816,9 +1029,7 @@ class MessageManagement(commands.Cog):
         Returns:
             MessageDraft | None: The message draft for the guild, or None if not found.
         """
-        guild_state = self._state_store.ensure_guild(guild_id)
-        draft_raw = guild_state.get("draft")
-        return MessageDraft.from_dict(draft_raw) if draft_raw else None
+        return messages.get_draft(guild_id)
 
     def set_draft(self, guild_id: int, draft: MessageDraft) -> None:
         """Set the message draft for a guild.
@@ -827,18 +1038,13 @@ class MessageManagement(commands.Cog):
             guild_id (int): The ID of the guild.
             draft (MessageDraft): The message draft to set.
         """
-        guild_state = self._state_store.ensure_guild(guild_id)
-        guild_state["draft"] = draft.to_dict()
-        self._state_store.set_guild(guild_id, guild_state)
+        messages.save_draft(guild_id, draft)
         logger.debug(f"Draft updated for guild {guild_id} with {len(draft.reactions)} reactions")
 
     def _clear_draft(self, guild_id: int) -> None:
         """Clear the message draft for a guild."""
-        guild_state = self._state_store.ensure_guild(guild_id)
-        if "draft" in guild_state:
-            guild_state.pop("draft", None)
-            self._state_store.set_guild(guild_id, guild_state)
-            logger.debug(f"Draft cleared for guild {guild_id}")
+        messages.clear_draft(guild_id)
+        logger.debug(f"Draft cleared for guild {guild_id}")
 
     async def register_reaction_action(self, guild_id: int, reaction: MsgReactionEvent) -> str:
         """Register a reaction action for a tracked message or draft.
@@ -856,7 +1062,7 @@ class MessageManagement(commands.Cog):
             logger.info(f"Added reaction {reaction.emoji} to draft in guild {guild_id}")
             return f"Réaction {reaction.emoji} ajoutée au brouillon."
 
-        tracked = self._get_tracked_message(guild_id, reaction.message_id)
+        tracked = self.get_tracked_message(guild_id, reaction.message_id)
         if tracked is None:
             return ErrorMessages.MSG_NO_TRACKED
 
@@ -968,10 +1174,10 @@ class MessageManagement(commands.Cog):
 
 
 @deprecated("Load the cog using `bot.add_cog()` instead.")
-async def setup(bot: commands.Bot) -> None:
+async def setup(bot: Fablabot) -> None:
     """Setup function to load the MessageManagement cog.
 
     Args:
-        bot (commands.Bot): The bot instance.
+        bot (Fablabot): The bot instance.
     """
     await bot.add_cog(MessageManagement(bot))

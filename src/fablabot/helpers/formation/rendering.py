@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 import io
 import logging
-from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from discord.utils import get
@@ -108,20 +109,43 @@ def parse_date_time(date_str: str, hour_str: str, timezone: Any) -> datetime:
     return dt
 
 
+def is_past(start_dt: datetime) -> bool:
+    """Tell whether a start is before now, in absolute time.
+
+    Args:
+        start_dt (datetime): The timezone-aware start.
+
+    Returns:
+        bool: True when the start is strictly before now.
+    """
+    # Same tzinfo on both sides would compare wall clocks, wrong in the hour the clocks go back.
+    return start_dt < datetime.now(UTC)
+
+
+def discord_timestamp(dt: datetime, style: str = "F") -> str:
+    """Format a datetime as a Discord timestamp, shown in each reader's language and time zone.
+
+    Args:
+        dt (datetime): The timezone-aware datetime.
+        style (str): Discord's style letter: ``F`` full date and time, ``t`` time of day, ``D`` date.
+
+    Returns:
+        str: The ``<t:UNIX:STYLE>`` markup.
+    """
+    return f"<t:{int(dt.timestamp())}:{style}>"
+
+
 def humanize_dt(dt: datetime) -> str:
-    """Humanize a datetime object.
+    """Write a datetime as plain text, for exports read outside Discord.
 
     Args:
         dt (datetime): The datetime object to humanize.
 
     Returns:
-        str: The humanized date/time string.
+        str: The lower-case date/time string, such as "lundi 01/04 à 14h30".
     """
-    days = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
-    day_name = days[dt.weekday()]
-    date_part = dt.strftime("%d/%m")
-    time_part = dt.strftime("%Hh%M")
-    return f"**{day_name} {date_part} à {time_part}**"
+    days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+    return f"{days[dt.weekday()]} {dt:%d/%m} à {dt:%Hh%M}"
 
 
 def render_formation(fm: Formation) -> str:
@@ -136,7 +160,7 @@ def render_formation(fm: Formation) -> str:
     lines: list[str] = []
     lines.append(f"{fm.emoji} **{fm.name}** avec {fm.trainer_mention} ({'non ' if not fm.excusable else ''}excusable)")
     lines.append(
-        f"> {humanize_dt(fm.start_dt)}  – "  # noqa: RUF001
+        f"> **{discord_timestamp(fm.start_dt)}**  – "  # noqa: RUF001
         f"{Emojis.get_clock_emoji(fm.start_dt)} {fm.duration}  – "  # noqa: RUF001
         f"{Emojis.PEOPLE} {len(fm.registered_users)}/{fm.seats} places",
     )
@@ -188,6 +212,48 @@ def render_message(draft: FmMessageDraft) -> str:
     return "\n".join(lines)
 
 
+def announcement_length(message: FmMessageDraft) -> int:
+    """Count the characters of the announcement with every seat taken, the most a session's sign-ups can make it.
+
+    A session shows ``registered/seats``, so a post that fits with nobody signed up can pass Discord's limit once the
+    seats fill; the length is judged at that worst case.
+
+    Args:
+        message (FmMessageDraft): The announcement, as a draft holds it or as posted.
+
+    Returns:
+        int: The length of its rendering with each session's registered count equal to its seats.
+    """
+    full = [replace(fm, registered_users=[{"user_id": 0}] * fm.seats) for fm in message.fms]
+    return len(render_message(replace(message, fms=full)))
+
+
+def grouped(count: int) -> str:
+    """Write a count with a no-break space as thousands separator, as the copy shows a length.
+
+    Args:
+        count (int): The count.
+
+    Returns:
+        str: The count, such as ``2 345`` with a no-break space.
+    """
+    return f"{count:,}".replace(",", "\N{NO-BREAK SPACE}")
+
+
+def announcement_header(guild: Guild) -> str:
+    """Write the title line of an announcement: the server's ``dvfl`` emoji when it has one, else a loudspeaker.
+
+    Args:
+        guild (Guild): The server the announcement is for.
+
+    Returns:
+        str: The ``# [FORMATIONS]`` line.
+    """
+    emoji_set = {emoji for emoji in guild.emojis if emoji.name == "dvfl"}
+    emoji = emoji_set.pop() if emoji_set else Emojis.LOUDSPEAKER
+    return f"# [FORMATIONS] {emoji}"
+
+
 def format_respo_contacts(guild: Guild) -> str:
     """Build the contact string for formation managers.
 
@@ -201,11 +267,11 @@ def format_respo_contacts(guild: Guild) -> str:
     role = get(guild.roles, name=RoleNames.TRAININGS_MANAGER)
     if role is None:
         logger.debug(f"Role '{RoleNames.TRAININGS_MANAGER}' missing in guild {guild.id}; using fallback contacts.")
-        return "un·e membre du Pôle Formations"
+        return "un membre du Pôle Formations"
     members = get_members_by_role(role=role)
     if not members:
         logger.debug(f"Role '{RoleNames.TRAININGS_MANAGER}' has no human members in guild {guild.id}; using fallback contacts.")
-        return "un·e membre du Pôle Formations"
+        return "un membre du Pôle Formations"
     mentions = [m.mention for m in members]
     logger.debug(f"Resolved {len(mentions)} formation contacts for guild {guild.id}.")
     return " ou ".join(mentions)
@@ -230,8 +296,8 @@ def format_formation_export(formation: Formation) -> str:
             username = user_entry.get("username", "Utilisateur inconnu")
             ts = user_entry.get("ts_iso", datetime.min.replace(tzinfo=PARIS_TZ).isoformat(timespec="seconds"))
             dt = datetime.fromisoformat(ts)
-            when = humanize_dt(dt).lower()[2:-2] if dt != datetime.min.replace(tzinfo=PARIS_TZ) else "n/a"
-            lines.append(f"{idx}. <@{user_id}> ({escape_md(username)}) · inscrit·e le {when}")
+            when = humanize_dt(dt) if dt != datetime.min.replace(tzinfo=PARIS_TZ) else "n/a"
+            lines.append(f"{idx}. <@{user_id}> ({escape_md(username)}) · inscrit le {when}")
     else:
         lines.append("_(Aucune inscription)_")
 
@@ -241,8 +307,8 @@ def format_formation_export(formation: Formation) -> str:
             username = user_entry.get("username", "Utilisateur inconnu")
             ts = user_entry.get("ts_iso", datetime.min.replace(tzinfo=PARIS_TZ).isoformat(timespec="seconds"))
             dt = datetime.fromisoformat(ts)
-            when = humanize_dt(dt).lower()[2:-2] if dt != datetime.min.replace(tzinfo=PARIS_TZ) else "n/a"
-            lines.append(f"{idx}. <@{user_id}> ({escape_md(username)}) · inscrit·e le {when} (en attente)")
+            when = humanize_dt(dt) if dt != datetime.min.replace(tzinfo=PARIS_TZ) else "n/a"
+            lines.append(f"{idx}. <@{user_id}> ({escape_md(username)}) · inscrit le {when} (en attente)")
 
     return "\n".join(lines)
 

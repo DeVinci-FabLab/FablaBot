@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from typing import TYPE_CHECKING
 from warnings import deprecated
 
 from discord import (
@@ -24,8 +25,8 @@ from discord import (
 from discord.ext import commands
 from discord.utils import get
 
-from fablabot.helpers.constants import ADMIN_ROLES, RoleNames
-from fablabot.helpers.help_messages import build_help_message
+from fablabot.helpers.access import AnyRole, access
+from fablabot.helpers.constants import ADMIN_ROLES, RoleNames, staff_default_permissions
 from fablabot.helpers.safe_discord_operations import (
     safe_create_text_channel,
     safe_create_voice_channel,
@@ -34,23 +35,28 @@ from fablabot.helpers.safe_discord_operations import (
 )
 from fablabot.helpers.utils import ensure_command_context, escape_md, format_channel_mention
 
+if TYPE_CHECKING:
+    from fablabot.main import Fablabot
+
 logger = logging.getLogger(__name__)
 
 
 DYNAMIC_SUFFIX = "-vocal"
 INDEX_SEPARATOR = "/"
 EPHEMERAL_SUFFIX = "-temp"
+_ACCESS = AnyRole(ADMIN_ROLES)
+# Bureau may only create temporary voice channels; /help lists /vocal create with this wider rule.
+_TEMP_VOICE_ROLES = ADMIN_ROLES | {RoleNames.BUREAU}
+_TEMP_VOICE_ACCESS = AnyRole(_TEMP_VOICE_ROLES)
 
 
 class ChannelManagement(commands.Cog):
     """Cog to register text and voice channel management commands and listeners.
 
     Commands:
-        - /text help: Display help for text channel management commands.
         - /text create: Create a new text channel in the specified category.
         - /text rename: Rename an existing text channel.
         - /text delete: Delete a text channel.
-        - /vocal help: Display help for voice channel management commands.
         - /vocal create: Create a new voice channel in the specified category.
         - /vocal rename: Rename an existing voice channel.
         - /vocal delete: Delete a voice channel.
@@ -65,43 +71,23 @@ class ChannelManagement(commands.Cog):
         vocal_group (app_commands.Group): Command group for voice channel management commands.
     """
 
-    def __init__(self, bot: commands.Bot) -> None:
+    def __init__(self, bot: Fablabot) -> None:
         """Initialize the cog and register its command groups.
 
         Args:
-            bot (commands.Bot): The bot instance.
+            bot (Fablabot): The bot instance.
         """
         self.bot = bot
         self.remove_tasks: dict[int, asyncio.Task[None]] = {}
 
     # region ====== Text Slash Commands Group ======
-    text_group = app_commands.Group(name="text", description="Gestion des salons textuels")
-
-    @text_group.command(
-        name="help",
-        description="Affiche l'aide pour les commandes de gestion des salons textuels.",
+    text_group = app_commands.Group(
+        name="text", description="Gestion des salons textuels", default_permissions=staff_default_permissions()
     )
-    @app_commands.describe(show="Afficher l'aide publiquement ou non")
-    async def text_help(self, interaction: Interaction, *, show: bool = False) -> None:
-        """Display help for text channel management commands.
-
-        Args:
-            interaction (Interaction): The Discord interaction context.
-            show (bool): Whether to show the help publicly or not.
-        """
-        help_message = build_help_message(
-            "Commandes de gestion des salons textuels",
-            "text",
-            [
-                ("create <channel> <category>", "Créer un salon textuel dans la catégorie spécifiée"),
-                ("rename <channel> <new_name>", "Renommer un salon textuel existant"),
-                ("delete <channel>", "Supprimer un salon textuel existant"),
-            ],
-        )
-        await interaction.response.send_message(help_message, ephemeral=not show)
 
     @text_group.command(
         name="create",
+        extras=access(_ACCESS),
         description="Crée un nouveau salon dans la catégorie spécifiée.",
     )
     @app_commands.describe(
@@ -148,6 +134,7 @@ class ChannelManagement(commands.Cog):
 
     @text_group.command(
         name="rename",
+        extras=access(_ACCESS),
         description="Renomme un salon textuel.",
     )
     @app_commands.describe(
@@ -188,6 +175,7 @@ class ChannelManagement(commands.Cog):
 
     @text_group.command(
         name="delete",
+        extras=access(_ACCESS),
         description="Supprime un salon textuel.",
     )
     @app_commands.describe(channel="Le salon à supprimer")
@@ -218,36 +206,13 @@ class ChannelManagement(commands.Cog):
     # endregion Text Slash Commands Group
 
     # region ====== Vocal Slash Commands Group ======
-    vocal_group = app_commands.Group(name="vocal", description="Gestion des salons vocaux dynamiques")
-
-    @vocal_group.command(
-        name="help",
-        description="Affiche l'aide pour les commandes de gestion des salons vocaux.",
+    vocal_group = app_commands.Group(
+        name="vocal", description="Gestion des salons vocaux dynamiques", default_permissions=staff_default_permissions()
     )
-    @app_commands.describe(show="Afficher l'aide publiquement ou non")
-    async def vocal_help(self, interaction: Interaction, *, show: bool = False) -> None:
-        """Display help for vocal channel management commands.
-
-        Args:
-            interaction (Interaction): The Discord interaction context.
-            show (bool): Whether to show the help publicly or not.
-        """
-        help_message = build_help_message(
-            "Commandes de gestion des salons vocaux",
-            "vocal",
-            [
-                (
-                    "create <name> <category> [is_temporary] [max_user]",
-                    "Créer un salon vocal (temporaire par défaut) avec nombre d'utilisateurs optionnel",
-                ),
-                ("rename <channel> <new_name>", "Renommer un salon vocal existant"),
-                ("delete <channel>", "Supprimer un salon vocal existant"),
-            ],
-        )
-        await interaction.response.send_message(help_message, ephemeral=not show)
 
     @vocal_group.command(
         name="create",
+        extras=access(_TEMP_VOICE_ACCESS),
         description="Crée un salon vocal personnalisé.",
     )
     @app_commands.describe(
@@ -285,7 +250,7 @@ class ChannelManagement(commands.Cog):
                 "is_temporary": is_temporary,
                 "max_user": max_user,
             },
-            required_roles=ADMIN_ROLES,
+            required_roles=_TEMP_VOICE_ROLES if is_temporary else ADMIN_ROLES,
         ):
             return
 
@@ -319,6 +284,7 @@ class ChannelManagement(commands.Cog):
 
     @vocal_group.command(
         name="rename",
+        extras=access(_ACCESS),
         description="Renomme un salon vocal.",
     )
     @app_commands.describe(
@@ -385,6 +351,7 @@ class ChannelManagement(commands.Cog):
 
     @vocal_group.command(
         name="delete",
+        extras=access(_ACCESS),
         description="Supprime un salon vocal.",
     )
     @app_commands.describe(channel="Le salon vocal à supprimer")
@@ -430,7 +397,9 @@ class ChannelManagement(commands.Cog):
         Args:
             msg (Message): The deleted message.
         """
-        logger.debug(f"Message {msg} deleted")
+        if not self.bot.guild_access.is_served(msg.guild.id if msg.guild else None):
+            return
+        logger.debug(f"Message {msg.id} deleted")
         if not isinstance(msg.channel, TextChannel):
             logger.debug(f"Message {msg.id} deleted in non-text channel {msg.channel}")
             return
@@ -438,12 +407,13 @@ class ChannelManagement(commands.Cog):
             logger.debug(f"Message {msg.id} deleted wasn't sent by a bot, ignoring")
             return
 
-        from fablabot.guild_config import get_commands_channel_id, get_log_channel_id
+        from fablabot.guild_config import get_commands_channel_id
+        from fablabot.helpers.log_channels import is_log_channel
 
         assert msg.guild is not None
         if (
             not msg.channel.name.endswith("_bot")
-            and get_log_channel_id() != msg.channel.id
+            and not is_log_channel(msg.guild.id, msg.channel.id)
             and get_commands_channel_id(msg.guild.id) != msg.channel.id
         ):
             return
@@ -453,7 +423,7 @@ class ChannelManagement(commands.Cog):
             async for entry in msg.guild.audit_logs(limit=1, action=AuditLogAction.message_delete):
                 deleter = entry.user
                 assert isinstance(deleter, Member)
-                logger.warning(f"Message deleted in channel {msg.channel.name!r} by {deleter.name!r} : {msg.content}")
+                logger.warning(f"Bot message {msg.id} deleted in channel {msg.channel.name!r} by deleter_id={deleter.id}")
                 try:
                     await msg.channel.send(
                         f"{codir_mention}Un message a été supprimé par {deleter.mention} :\n>>> {msg.content}",
@@ -470,10 +440,10 @@ class ChannelManagement(commands.Cog):
         Args:
             payload (RawMessageDeleteEvent): The raw event payload data.
         """
+        if payload.guild_id is None or not self.bot.guild_access.is_served(payload.guild_id):
+            return
         logger.debug(f"raw_message_delete: {payload.message_id} in channel {payload.channel_id} in guild {payload.guild_id}")
         if payload.cached_message:
-            return
-        if payload.guild_id is None:
             return
         guild = self.bot.get_guild(payload.guild_id)
         if guild is None:
@@ -482,11 +452,12 @@ class ChannelManagement(commands.Cog):
         if not isinstance(channel, TextChannel):
             return
 
-        from fablabot.guild_config import get_commands_channel_id, get_log_channel_id
+        from fablabot.guild_config import get_commands_channel_id
+        from fablabot.helpers.log_channels import is_log_channel
 
         if (
             not channel.name.endswith("_bot")
-            and get_log_channel_id() != channel.id
+            and not is_log_channel(guild.id, channel.id)
             and get_commands_channel_id(guild.id) != channel.id
         ):
             return
@@ -497,7 +468,8 @@ class ChannelManagement(commands.Cog):
                 deleter = entry.user
                 assert isinstance(deleter, Member)
                 logger.warning(
-                    f"Message with ID {payload.message_id} not found in channel {channel.name}. Deleted by {deleter.name!r}.",
+                    f"Message with ID {payload.message_id} not found in channel {channel.name}. "
+                    f"Deleted by deleter_id={deleter.id}.",
                 )
                 try:
                     await channel.send(
@@ -518,7 +490,9 @@ class ChannelManagement(commands.Cog):
             before (VoiceState): The voice state before the change.
             after (VoiceState): The voice state after the change.
         """
-        logger.debug(f"voice_state_update: user={member} id={member.id} before={before.channel} after={after.channel}")
+        if not self.bot.guild_access.is_served(member.guild.id):
+            return
+        logger.debug(f"voice_state_update: user_id={member.id} before={before.channel} after={after.channel}")
         if isinstance(after.channel, VoiceChannel):
             task = self.remove_tasks.pop(after.channel.id, None)
             if task:
@@ -607,10 +581,10 @@ class ChannelManagement(commands.Cog):
 
 
 @deprecated("Load the cog using `bot.add_cog()` instead.")
-async def setup(bot: commands.Bot) -> None:
+async def setup(bot: Fablabot) -> None:
     """Setup function to load the ChannelManagement cog.
 
     Args:
-        bot (commands.Bot): The bot instance.
+        bot (Fablabot): The bot instance.
     """
     await bot.add_cog(ChannelManagement(bot))

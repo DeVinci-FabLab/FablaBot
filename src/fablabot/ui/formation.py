@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import logging
 from copy import deepcopy
+import logging
 from typing import TYPE_CHECKING, cast
 
 from discord import ButtonStyle, Embed, Interaction, TextStyle, ui
 from emoji import emojize
 
-from fablabot.helpers.constants import MAX_TRACKED_OPTIONS, PARIS_TZ, ErrorMessages
-from fablabot.helpers.formation import Emojis, parse_date_time, render_formation, render_message
-from fablabot.helpers.utils import is_valid_emoji, log_request
+from fablabot.helpers.constants import FORMATION_ROLES, MAX_SESSIONS, MAX_TRACKED_OPTIONS, PARIS_TZ, ErrorMessages
+from fablabot.helpers.formation import announcement_header, is_past, parse_date_time, render_formation, render_message
+from fablabot.helpers.utils import counted, is_valid_emoji, log_request, right_check
 from fablabot.models.formation import FmCommand, FmMessageDraft, Formation
 
 if TYPE_CHECKING:
@@ -25,6 +25,7 @@ MAKE_EXCUSABLE_BUTTON_ID = 15
 MAKE_NON_EXCUSABLE_BUTTON_ID = 16
 MIN_SEATS = 1
 MAX_SEATS = 500
+DURATION_SEATS_PARTS = 2  # "<duration> - <seats>" splits into two parts
 
 
 class StartFmModal(ui.Modal, title="Commencer une annonce de formation"):
@@ -35,6 +36,8 @@ class StartFmModal(ui.Modal, title="Commencer une annonce de formation"):
         end_input (ui.TextInput): Text input for the conclusion.
         request_forms_url_input (ui.TextInput): Optional text input for custom forms URL.
     """
+
+    interaction_check = right_check(logger, "fm.start", FORMATION_ROLES)
 
     intro_input: ui.TextInput = ui.TextInput(
         label="Intro",
@@ -80,13 +83,11 @@ class StartFmModal(ui.Modal, title="Commencer une annonce de formation"):
             "fm.start",
             interaction,
             role_id=self.role_id,
-            intro_input=self.intro_input.value,
-            end_input=self.end_input.value,
+            intro_chars=len(self.intro_input.value),
+            end_chars=len(self.end_input.value),
         )
         assert interaction.guild is not None
-        emoji_set = {emoji for emoji in interaction.guild.emojis if emoji.name == "dvfl"}
-        emoji = emoji_set.pop() if emoji_set else Emojis.LOUDSPEAKER
-        header = f"# [FORMATIONS] {emoji}"
+        header = announcement_header(interaction.guild)
 
         intro_body = self.intro_input.value.strip()
         end_body = self.end_input.value.strip()
@@ -119,6 +120,8 @@ class EditTextModal(ui.Modal, title="Modifier le texte de l'annonce de formation
         end_input (ui.TextInput): Text input for the conclusion.
         request_forms_url_input (ui.TextInput): Optional text input for custom forms URL.
     """
+
+    interaction_check = right_check(logger, "fm.edit_text", FORMATION_ROLES)
 
     intro_input: ui.TextInput = ui.TextInput(
         label="Intro",
@@ -177,8 +180,8 @@ class EditTextModal(ui.Modal, title="Modifier le texte de l'annonce de formation
             "fm.edit_text",
             interaction,
             role_id=self.role_id,
-            intro_input=self.intro_input.value,
-            end_input=self.end_input.value,
+            intro_chars=len(self.intro_input.value),
+            end_chars=len(self.end_input.value),
         )
         assert interaction.guild is not None
         draft = self.cog.get_guild_draft(interaction.guild.id)
@@ -223,7 +226,10 @@ class EditTextModal(ui.Modal, title="Modifier le texte de l'annonce de formation
 
         await interaction.response.send_message(
             "Brouillon mis à jour.",
-            embed=Embed(title=f"Aperçu brouillon — {len(draft.fms)} formation(s)", description=content or "_(vide)_"),
+            embed=Embed(
+                title=f"Aperçu brouillon — {counted(len(draft.fms), 'formation', 'formations')}",
+                description=content or "_(vide)_",
+            ),
             ephemeral=True,
         )
 
@@ -235,6 +241,8 @@ class AddFmModal(ui.Modal, title="Ajouter une formation"):
         name_input (ui.TextInput): Text input for the formation name.
         description_input (ui.TextInput): Text input for the description (optional).
     """
+
+    interaction_check = right_check(logger, "fm.add", FORMATION_ROLES)
 
     name_input: ui.TextInput = ui.TextInput(
         label="Nom de la formation",
@@ -278,9 +286,22 @@ class AddFmModal(ui.Modal, title="Ajouter une formation"):
             logger,
             "fm.add",
             interaction,
-            name=name,
-            description=description,
+            emoji=self.fm.emoji,
+            name_chars=len(name),
+            description_chars=len(description),
         )
+
+        # The draft may have filled up while this form was open (a template adds sessions too).
+        if len(draft.fms) >= MAX_SESSIONS:
+            logger.warning(f"Guild {interaction.guild.id} sent an add form to a draft of {len(draft.fms)} sessions.")
+            await interaction.response.send_message(ErrorMessages.DRAFT_FULL, ephemeral=True)
+            return
+
+        # The emoji was free when /fm add ran; a session added from a template may have taken it while this form was open.
+        if any(existing.emoji == self.fm.emoji for existing in draft.fms):
+            logger.warning(f"Guild {interaction.guild.id} sent an add form whose emoji {self.fm.emoji!r} was taken meanwhile.")
+            await interaction.response.send_message(ErrorMessages.EMOJI_ALREADY_USED, ephemeral=True)
+            return
 
         self.fm.name = name
         self.fm.description = description
@@ -300,13 +321,34 @@ class AddFmModal(ui.Modal, title="Ajouter une formation"):
         self.cog.set_guild_draft(interaction.guild.id, draft)
 
         preview = render_message(draft)
-        logger.info(f"Guild {interaction.guild.id} added formation {self.fm.name!r} ({self.fm.start_iso}) to draft.")
+        logger.info(f"Guild {interaction.guild.id} added formation {self.fm.emoji!r} to draft, now {len(fms)} sessions.")
         await interaction.response.send_message(
             "Formation ajoutée & brouillon mis à jour (trié). "
             "Utilise **/fm add** pour ajouter d'autres formations. **/fm preview** pour voir le rendu.",
-            embed=Embed(title=f"Aperçu brouillon — {len(fms)} formation(s)", description=preview or "_(vide)_"),
+            embed=Embed(
+                title=f"Aperçu brouillon — {counted(len(fms), 'formation', 'formations')}", description=preview or "_(vide)_"
+            ),
             ephemeral=True,
         )
+
+
+def _find_unchanged(fms: list[Formation], snapshot: Formation) -> int | None:
+    """Locate the formation a view was opened on, by its emoji (unique in a draft).
+
+    Draft positions shift whenever another formation is added, so a view keeps the formation itself
+    rather than its position, and acts on it only while the draft still holds it unchanged.
+
+    Args:
+        fms (list[Formation]): The formations of the current draft.
+        snapshot (Formation): The formation as it was when the view was opened.
+
+    Returns:
+        int | None: The 0-based position of the formation in the list, or None when it is gone or has changed.
+    """
+    for position, fm in enumerate(fms):
+        if fm.emoji == snapshot.emoji:
+            return position if fm == snapshot else None
+    return None
 
 
 # region ====== FormationSelectView and its components ======
@@ -342,20 +384,22 @@ class _FormationSelectButton(ui.Button["FormationSelectView"]):
 
         view = cast("FormationSelectView", self.view)
         logger.info(
-            f"Formation selected user={interaction.user} command={view.cmd} index={self.formation_index} "
+            f"Formation selected user_id={interaction.user.id} command={view.cmd} index={self.formation_index} "
             f"name={self.formation.name!r}",
         )
         match view.cmd:
             case FmCommand.EDIT:
                 await view.open_edit_view(interaction, self.formation_index, self.formation)
             case FmCommand.REMOVE:
-                await view.remove_formation(interaction, self.formation_index)
+                await view.remove_formation(interaction, self.formation)
             case _:
                 logger.error("Unknown command in FormationSelectView callback.")
 
 
 class FormationSelectView(ui.View):
     """View to select which formation to edit."""
+
+    interaction_check = right_check(logger, "fm.select", FORMATION_ROLES)
 
     def __init__(self, cog: FormationManagement, formations: list[Formation], cmd: FmCommand) -> None:
         """Initialize the FormationSelectView.
@@ -387,17 +431,23 @@ class FormationSelectView(ui.View):
             embed=Embed(description=render_formation(formation)),
         )
 
-    async def remove_formation(self, interaction: Interaction, formation_index: int) -> None:
+    async def remove_formation(self, interaction: Interaction, formation: Formation) -> None:
         """Called to remove a formation from the draft.
 
         Args:
             interaction (Interaction): The interaction that triggered the button click.
-            formation_index (int): The index of the formation (1-based).
+            formation (Formation): The formation as it was when the selector opened.
         """
         assert interaction.guild is not None
         draft = self.cog.get_guild_draft(interaction.guild.id)
 
-        removed = draft.fms.pop(formation_index - 1)
+        position = _find_unchanged(draft.fms, formation)
+        if position is None:
+            logger.warning(f"Guild {interaction.guild.id} used a selector whose formation {formation.name!r} has moved on.")
+            await interaction.response.send_message(ErrorMessages.EXPIRED_VIEW_MESSAGE, ephemeral=True)
+            return
+
+        removed = draft.fms.pop(position)
 
         self.cog.set_guild_draft(interaction.guild.id, draft)
 
@@ -408,7 +458,10 @@ class FormationSelectView(ui.View):
 
         await interaction.response.edit_message(
             content=f"Supprimé: {removed.emoji} {removed.name}",
-            embed=Embed(title=f"Aperçu brouillon — {len(draft.fms)} formation(s)", description=preview or "_(vide)_"),
+            embed=Embed(
+                title=f"Aperçu brouillon — {counted(len(draft.fms), 'formation', 'formations')}",
+                description=preview or "_(vide)_",
+            ),
             view=None,
         )
 
@@ -424,6 +477,8 @@ class _EditEmojiModal(ui.Modal, title="Modifier l'émoji"):
     Attributes:
         emoji_input (ui.TextInput): Text input for the formation emoji.
     """
+
+    interaction_check = right_check(logger, "fm.edit", FORMATION_ROLES)
 
     emoji_input: ui.TextInput[_EditEmojiModal] = ui.TextInput(
         label="Émoji",
@@ -456,7 +511,7 @@ class _EditEmojiModal(ui.Modal, title="Modifier l'émoji"):
 
         candidate = emojize(candidate_raw, language="alias")
         logger.info(
-            f"EditEmojiModal submitted user={interaction.user} guild_id={interaction.guild.id} "
+            f"EditEmojiModal submitted user_id={interaction.user.id} guild_id={interaction.guild.id} "
             f"formation_index={self.view_ref.formation_index} candidate_raw={candidate_raw} candidate={candidate}",
         )
         if not is_valid_emoji(candidate):
@@ -464,7 +519,7 @@ class _EditEmojiModal(ui.Modal, title="Modifier l'émoji"):
             await interaction.response.send_message(ErrorMessages.INVALID_EMOJI, ephemeral=True)
             return
 
-        if any(i != self.view_ref.formation_index - 1 and fm.emoji == candidate for i, fm in enumerate(fms)):
+        if candidate != self.view_ref.original.emoji and any(fm.emoji == candidate for fm in fms):
             logger.warning(f"Guild {interaction.guild.id} tried to reuse emoji {candidate!r} while editing formation.")
             await interaction.response.send_message(ErrorMessages.EMOJI_ALREADY_USED, ephemeral=True)
             return
@@ -483,6 +538,8 @@ class _EditNameDescriptionModal(ui.Modal, title="Modifier nom et description"):
         name_input (ui.TextInput): Text input for the formation name.
         description_input (ui.TextInput): Text input for the description.
     """
+
+    interaction_check = right_check(logger, "fm.edit", FORMATION_ROLES)
 
     name_input: ui.TextInput[_EditNameDescriptionModal] = ui.TextInput(
         label="Nom de la formation",
@@ -518,7 +575,7 @@ class _EditNameDescriptionModal(ui.Modal, title="Modifier nom et description"):
             interaction (Interaction): The interaction that triggered the modal submission.
         """
         logger.info(
-            f"EditNameDescriptionModal submitted user={interaction.user} formation_index={self.view_ref.formation_index} "
+            f"EditNameDescriptionModal submitted user_id={interaction.user.id} formation_index={self.view_ref.formation_index} "
             f"name={self.name_input.value!r} description={self.description_input.value!r}",
         )
         self.view_ref.updated_formation.name = self.name_input.value.strip()
@@ -530,6 +587,8 @@ class _EditNameDescriptionModal(ui.Modal, title="Modifier nom et description"):
 class _SelectTrainerView(ui.View):
     """View to select a trainer using UserSelect."""
 
+    interaction_check = right_check(logger, "fm.edit", FORMATION_ROLES)
+
     def __init__(self, edit_formation_view: _EditFormationView) -> None:
         """Initialize the SelectTrainerView.
 
@@ -539,7 +598,7 @@ class _SelectTrainerView(ui.View):
         super().__init__(timeout=None)
         self.edit_formation_view = edit_formation_view
 
-    @ui.select(cls=ui.UserSelect, placeholder="Sélectionne lae formateur·ice", min_values=1, max_values=1)
+    @ui.select(cls=ui.UserSelect, placeholder="Sélectionne le formateur", min_values=1, max_values=1)
     async def select_trainer(self, interaction: Interaction, select: ui.UserSelect) -> None:
         """Called when a user is selected.
 
@@ -549,13 +608,13 @@ class _SelectTrainerView(ui.View):
         """
         selected_user = select.values[0]
         logger.info(
-            f"Trainer selected user={interaction.user} "
-            f"formation_index={self.edit_formation_view.formation_index} selected_trainer={selected_user}",
+            f"Trainer selected user_id={interaction.user.id} "
+            f"formation_index={self.edit_formation_view.formation_index} selected_trainer_id={selected_user.id}",
         )
         self.edit_formation_view.updated_formation.trainer_mention = selected_user.mention
 
         edit_trainer_button = self.edit_formation_view.get_button(EDIT_TRAINER_BUTTON_ID)
-        edit_trainer_button.label = f"Modifier lae formateur·ice : {selected_user.display_name}"
+        edit_trainer_button.label = f"Modifier le formateur : {selected_user.display_name}"
 
         await interaction.response.edit_message(
             content=f"Modification : {self.edit_formation_view.updated_formation.emoji}"
@@ -570,6 +629,8 @@ class _EditDatetimeModal(ui.Modal, title="Modifier date et heure"):
     Attributes:
         datetime_input (ui.TextInput): Text input for the formation datetime.
     """
+
+    interaction_check = right_check(logger, "fm.edit", FORMATION_ROLES)
 
     datetime_input: ui.TextInput[_EditDatetimeModal] = ui.TextInput(
         label="Date et heure (DD/MM/YYYY HH:MM)",
@@ -598,7 +659,7 @@ class _EditDatetimeModal(ui.Modal, title="Modifier date et heure"):
         assert interaction.guild is not None
         candidate = self.datetime_input.value.strip()
         logger.info(
-            f"EditDatetimeModal submitted user={interaction.user} guild_id={interaction.guild.id} "
+            f"EditDatetimeModal submitted user_id={interaction.user.id} guild_id={interaction.guild.id} "
             f"formation_index={self.view_ref.formation_index} candidate={candidate}",
         )
 
@@ -608,6 +669,11 @@ class _EditDatetimeModal(ui.Modal, title="Modifier date et heure"):
         except Exception:
             logger.warning(f"Guild {interaction.guild.id} provided invalid datetime format: {candidate!r}.")
             await interaction.response.send_message(ErrorMessages.INVALID_DATETIME, ephemeral=True)
+            return
+
+        if is_past(start_dt):
+            logger.warning(f"Guild {interaction.guild.id} provided a past datetime: {candidate!r}.")
+            await interaction.response.send_message(ErrorMessages.PAST_DATETIME, ephemeral=True)
             return
 
         self.view_ref.updated_formation.start_iso = start_dt.isoformat()
@@ -620,6 +686,8 @@ class _EditDurationSeatsModal(ui.Modal, title="Modifier durée et places"):
     Attributes:
         duration_seats_input (ui.TextInput): Text input for the formation duration and seats.
     """
+
+    interaction_check = right_check(logger, "fm.edit", FORMATION_ROLES)
 
     duration_seats_input: ui.TextInput[_EditDurationSeatsModal] = ui.TextInput(
         label="Durée - Places",
@@ -644,19 +712,16 @@ class _EditDurationSeatsModal(ui.Modal, title="Modifier durée et places"):
 
         Args:
             interaction (Interaction): The interaction that triggered the modal submission.
-
-        Raises:
-            ValueError: If the seats number is not an integer or out of bounds.
         """
         assert interaction.guild is not None
         candidate = self.duration_seats_input.value.strip()
         logger.info(
-            f"EditDurationSeatsModal submitted user={interaction.user} guild_id={interaction.guild.id} "
+            f"EditDurationSeatsModal submitted user_id={interaction.user.id} guild_id={interaction.guild.id} "
             f"formation_index={self.view_ref.formation_index} candidate={candidate}",
         )
         parts = [part.strip() for part in candidate.split("-")]
 
-        if len(parts) != 2:
+        if len(parts) != DURATION_SEATS_PARTS:
             logger.warning(f"Guild {interaction.guild.id} provided invalid duration/seats format: {candidate!r}.")
             await interaction.response.send_message(ErrorMessages.INVALID_DURATION_SEATS_FORMAT, ephemeral=True)
             return
@@ -668,17 +733,16 @@ class _EditDurationSeatsModal(ui.Modal, title="Modifier durée et places"):
             return
 
         try:
-            new_seats = int(seats_str)
-            if not (MIN_SEATS <= new_seats <= MAX_SEATS):
-                msg = "Seats number out of valid range."
-                raise ValueError(msg)
+            new_seats: int | None = int(seats_str)
         except ValueError:
+            new_seats = None
+        if new_seats is None or not (MIN_SEATS <= new_seats <= MAX_SEATS):
             logger.warning(f"Guild {interaction.guild.id} provided out-of-bounds seats number: {seats_str!r}.")
             await interaction.response.send_message(ErrorMessages.INVALID_SEATS, ephemeral=True)
             return
 
         logger.info(
-            f"EditDurationSeatsModal parsed user={interaction.user} guild_id={interaction.guild.id} "
+            f"EditDurationSeatsModal parsed user_id={interaction.user.id} guild_id={interaction.guild.id} "
             f"formation_index={self.view_ref.formation_index} duration={new_duration} seats={new_seats}",
         )
         self.view_ref.updated_formation.duration = new_duration
@@ -688,6 +752,8 @@ class _EditDurationSeatsModal(ui.Modal, title="Modifier durée et places"):
 
 class _EditFormationView(ui.View):
     """View to edit a formation with selects and modals."""
+
+    interaction_check = right_check(logger, "fm.edit", FORMATION_ROLES)
 
     def __init__(self, cog: FormationManagement, formation_index: int, original: Formation) -> None:
         """Initialize the EditFormationView.
@@ -701,6 +767,7 @@ class _EditFormationView(ui.View):
         self.cog = cog
         self.formation_index = formation_index
 
+        self.original = deepcopy(original)
         self.updated_formation = deepcopy(original)
 
         edit_emoji_button = self.get_button(EDIT_EMOJI_BUTTON_ID)
@@ -720,7 +787,7 @@ class _EditFormationView(ui.View):
             _button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Edit emoji button clicked user={interaction.user} formation_index={self.formation_index} "
+            f"Edit emoji button clicked user_id={interaction.user.id} formation_index={self.formation_index} "
             f"name={self.updated_formation.name!r}",
         )
         await interaction.response.send_modal(_EditEmojiModal(self))
@@ -734,12 +801,12 @@ class _EditFormationView(ui.View):
             _button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Edit name/description button clicked user={interaction.user} formation_index={self.formation_index} "
+            f"Edit name/description button clicked user_id={interaction.user.id} formation_index={self.formation_index} "
             f"name={self.updated_formation.name!r}",
         )
         await interaction.response.send_modal(_EditNameDescriptionModal(self))
 
-    @ui.button(label="Modifier lae formateur·ice", style=ButtonStyle.secondary, row=1, id=EDIT_TRAINER_BUTTON_ID)
+    @ui.button(label="Modifier le formateur", style=ButtonStyle.secondary, row=1, id=EDIT_TRAINER_BUTTON_ID)
     async def edit_trainer_button(self, interaction: Interaction, _button: ui.Button) -> None:
         """Button to open view for selecting trainer.
 
@@ -748,10 +815,10 @@ class _EditFormationView(ui.View):
             _button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Edit trainer button clicked user={interaction.user} formation_index={self.formation_index} "
+            f"Edit trainer button clicked user_id={interaction.user.id} formation_index={self.formation_index} "
             f"name={self.updated_formation.name!r}",
         )
-        await interaction.response.edit_message(content="Sélectionne lae formateur·ice :", view=_SelectTrainerView(self))
+        await interaction.response.edit_message(content="Sélectionne le formateur :", view=_SelectTrainerView(self))
 
     @ui.button(label="Date & Heure", style=ButtonStyle.secondary, row=2)
     async def edit_datetime_button(self, interaction: Interaction, _button: ui.Button) -> None:
@@ -762,7 +829,7 @@ class _EditFormationView(ui.View):
             _button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Edit datetime button clicked user={interaction.user} formation_index={self.formation_index} "
+            f"Edit datetime button clicked user_id={interaction.user.id} formation_index={self.formation_index} "
             f"name={self.updated_formation.name!r}",
         )
         await interaction.response.send_modal(_EditDatetimeModal(self))
@@ -776,7 +843,7 @@ class _EditFormationView(ui.View):
             _button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Edit duration/seats button clicked user={interaction.user} formation_index={self.formation_index} "
+            f"Edit duration/seats button clicked user_id={interaction.user.id} formation_index={self.formation_index} "
             f"name={self.updated_formation.name!r}",
         )
         await interaction.response.send_modal(_EditDurationSeatsModal(self))
@@ -790,7 +857,7 @@ class _EditFormationView(ui.View):
             button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Set excusable=true user={interaction.user} formation_index={self.formation_index} "
+            f"Set excusable=true user_id={interaction.user.id} formation_index={self.formation_index} "
             f"name={self.updated_formation.name!r}",
         )
         self.updated_formation.excusable = True
@@ -807,7 +874,7 @@ class _EditFormationView(ui.View):
             button (ui.Button): The button that was clicked.
         """
         logger.info(
-            f"Set excusable=false user={interaction.user} formation_index={self.formation_index} "
+            f"Set excusable=false user_id={interaction.user.id} formation_index={self.formation_index} "
             f"name={self.updated_formation.name!r}",
         )
         self.updated_formation.excusable = False
@@ -826,11 +893,21 @@ class _EditFormationView(ui.View):
         assert interaction.guild is not None
         draft = self.cog.get_guild_draft(interaction.guild.id)
         fms = sorted(draft.fms, key=lambda x: x.start_dt)
-        original = fms[self.formation_index - 1]
+        position = _find_unchanged(fms, self.original)
+        emoji_taken = self.updated_formation.emoji != self.original.emoji and any(
+            fm.emoji == self.updated_formation.emoji for fm in fms
+        )
+        if position is None or emoji_taken:
+            logger.warning(
+                f"Guild {interaction.guild.id} validated an edit of {self.original.name!r} that the draft has moved on from.",
+            )
+            await interaction.response.send_message(ErrorMessages.EXPIRED_VIEW_MESSAGE, ephemeral=True)
+            return
+        original = fms[position]
 
-        log_request(logger, "fm.edit", interaction, index=self.formation_index, updated_formation=self.updated_formation)
+        log_request(logger, "fm.edit", interaction, index=self.formation_index)
 
-        fms[self.formation_index - 1] = self.updated_formation
+        fms[position] = self.updated_formation
         fms.sort(key=lambda x: x.start_dt)
 
         draft = FmMessageDraft(
@@ -853,7 +930,9 @@ class _EditFormationView(ui.View):
         await interaction.response.edit_message(
             content=f"Mise à jour: {self.updated_formation.emoji} {self.updated_formation.name} (position {new_position}).",
             view=None,
-            embed=Embed(title=f"Aperçu brouillon — {len(fms)} formation(s)", description=preview or "_(vide)_"),
+            embed=Embed(
+                title=f"Aperçu brouillon — {counted(len(fms), 'formation', 'formations')}", description=preview or "_(vide)_"
+            ),
         )
 
     def get_button(self, button_id: int) -> ui.Button[_EditFormationView]:

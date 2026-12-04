@@ -13,11 +13,15 @@ services:
       - ./logs:/app/logs
     environment:
       - DISCORD_TOKEN_FILE=/run/secrets/discord_token
-      - GUILD_TOKEN_FILE=/run/secrets/guild_token
-      - PERSONAL_ID_FILE=/run/secrets/personal_id
+      - ALLOWED_GUILD_IDS=${ALLOWED_GUILD_IDS:-}
+      - OPERATOR_LOG_CHANNEL_ID=${OPERATOR_LOG_CHANNEL_ID:-}
+      - AUDIT_WATCH_USER_IDS=${AUDIT_WATCH_USER_IDS:-}
+      - DEV_GUILD_ID=${DEV_GUILD_ID:-}
       - EASTER_EGGS_ENABLED=false
     secrets:
       - discord_token
-      - guild_token
-      - personal_id
     command: uv run -m fablabot.main
+
+secrets:
+  discord_token:
+    file: ./secrets/discord_token.secret
