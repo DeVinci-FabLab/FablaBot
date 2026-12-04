@@ -4,6 +4,7 @@ from fablabot.cogs.channel_management import ChannelManagement
 from fablabot.cogs.formation_management import FormationManagement
 from fablabot.cogs.log_management import LogManagement
 from fablabot.cogs.message_management import MessageManagement
+from fablabot.cogs.self_role_management import SelfRoleManagement
 from fablabot.cogs.user_management import UserManagement
 from fablabot.cogs.welcome_management import WelcomeManagement
 
@@ -12,6 +13,7 @@ __all__ = [
     "FormationManagement",
     "LogManagement",
     "MessageManagement",
+    "SelfRoleManagement",
     "UserManagement",
     "WelcomeManagement",
 ]

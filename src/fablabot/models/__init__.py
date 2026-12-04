@@ -11,6 +11,7 @@ from fablabot.models.message import (
     MsgReactionEvent,
     TrackedMessage,
 )
+from fablabot.models.self_role import RoleExpiration, SelfRoleEvent, SelfRoleMessage, SelfRoleMode
 
 __all__ = [
     "ANONYMOUS_ICON_URL",
@@ -25,5 +26,9 @@ __all__ = [
     "PublishedMessage",
     "ReactionAction",
     "ReactionEvent",
+    "RoleExpiration",
+    "SelfRoleEvent",
+    "SelfRoleMessage",
+    "SelfRoleMode",
     "TrackedMessage",
 ]

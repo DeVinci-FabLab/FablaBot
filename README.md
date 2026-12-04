@@ -54,7 +54,7 @@ uv run src/main.py
 ## Documentation
 
 We **highly recommend** you to read the user guide before using the bot. It will help you understand the bot's features
-and how to use them. You can find the user guide [here](./docs/user-guide.md).
+and how to use them. You can find the user guide [here](./docs/USERGUIDE.md).
 
 ### Building the technical documentation
 

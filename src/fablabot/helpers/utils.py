@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING, Any, overload
+import unicodedata
 
 from discord import (
     Embed,
@@ -178,6 +179,20 @@ async def ensure_command_context(
         return False
 
     return True
+
+
+def normalize_role_name(name: str) -> str:
+    """Normalize a role name for tolerant comparisons (case, accents and spacing are ignored).
+
+    Args:
+        name (str): The role name.
+
+    Returns:
+        str: The normalized name.
+    """
+    decomposed = unicodedata.normalize("NFKD", name)
+    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(stripped.casefold().split())
 
 
 def is_valid_emoji(emoji: str) -> bool:

@@ -16,6 +16,7 @@ from fablabot.cogs import (
     FormationManagement,
     LogManagement,
     MessageManagement,
+    SelfRoleManagement,
     UserManagement,
     WelcomeManagement,
 )
@@ -75,6 +76,7 @@ class Fablabot(commands.Bot):
             FormationManagement(self),
             LogManagement(self),
             MessageManagement(self),
+            SelfRoleManagement(self),
             UserManagement(self),
             WelcomeManagement(self),
         ):

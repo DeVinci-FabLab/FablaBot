@@ -135,7 +135,7 @@ class LogManagement(commands.Cog):
             "log.export",
             interaction,
             log_details={"date": date},
-            required_roles=ADMIN_ROLES | {RoleNames.DIGITAL_MANAGER, RoleNames.DIGITAL_POLE},
+            required_roles={RoleNames.DIGITAL_MANAGER},
         ):
             return
 
