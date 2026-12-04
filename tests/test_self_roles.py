@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
+from conftest import make_guild, make_interaction, make_member, make_role
 from discord import Permissions
 import pytest
 
@@ -18,7 +19,6 @@ from fablabot.helpers.retention import apply_retention
 from fablabot.models.self_role import SelfRoleAction, SelfRoleMessage, SelfRoleMode
 from fablabot.services import self_roles
 from fablabot.ui.self_role import SelfRoleButton, build_role_view
-from tests.conftest import make_guild, make_interaction, make_member, make_role
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
