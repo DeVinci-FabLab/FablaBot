@@ -575,8 +575,8 @@ def test_an_empty_run_reads_in_the_english_plural(caplog: pytest.LogCaptureFixtu
     apply_retention(NOW, log_dir=logs, backups=backups)
 
     assert (
-        "Retention: 0 trainings summarised; deleted 0 training messages, 0 reactions, 0 log files and 0 database copies."
-        in caplog.text
+        "Retention: 0 trainings summarised; deleted 0 training messages, 0 reactions, 0 role changes, "
+        "0 log files and 0 database copies." in caplog.text
     )
 
 

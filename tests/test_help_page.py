@@ -63,9 +63,9 @@ def test_domains_follow_the_reply_order() -> None:
 
 
 def test_empty_domain_is_left_out() -> None:
-    """A trainer sees no field for channels, messages or logs."""
+    """A trainer sees no field for channels, messages or logs; `/user` shows for the `Pôle Formation` they may give."""
     embeds = build_help(declared_commands(), _caller(RoleNames.TRAININGS_MANAGER), catalog().texts("en"))
-    assert [name for name, _ in _fields(embeds)] == ["Trainings", "For everyone"]
+    assert [name for name, _ in _fields(embeds)] == ["Trainings", "Members and roles", "For everyone"]
 
 
 def test_summary_names_the_opening_roles_highest_first() -> None:
@@ -73,7 +73,7 @@ def test_summary_names_the_opening_roles_highest_first() -> None:
     embeds = build_help(
         declared_commands(), _caller(RoleNames.ADMIN, RoleNames.BUREAU, permissions=Permissions.all()), catalog().texts("en")
     )
-    assert embeds[0].description == "Your roles **Administrateur** and **Bureau** open 45 commands."
+    assert embeds[0].description == "Your roles **Administrateur** and **Bureau** open 50 commands."
     assert all(name != "Want to do more?" for name, _ in _fields(embeds))
 
 
@@ -137,7 +137,7 @@ def test_one_message_when_it_fits() -> None:
     names = [name for name, _ in _fields(embeds)]
     assert len(embeds) == 1
     assert len(names) == len(set(names))
-    assert embeds[0].description == texts.plural("help.summary.one_role", 42, roles="**Administrateur**")
+    assert embeds[0].description == texts.plural("help.summary.one_role", 47, roles="**Administrateur**")
 
 
 def test_long_field_continues_under_its_heading() -> None:

@@ -1,4 +1,4 @@
-"""Delete personal data past its retention: registrations and checks, reaction history, log files and database copies."""
+"""Delete personal data past its retention: registrations and checks, reaction and role histories, logs and copies."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
 
 from fablabot.helpers.constants import PARIS_TZ, retention_cutoff
 from fablabot.helpers.utils import counted
-from fablabot.services import bot_state, retention
+from fablabot.services import bot_state, retention, self_roles
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,6 +31,7 @@ class RetentionReport:
         summarised (int): Trainings whose anonymous counts were written.
         messages (int): Published messages deleted with their trainings, registrations and checks.
         reactions (int): Reactions deleted from the history.
+        role_changes (int): Changes deleted from the `/roles` history.
         log_files (int): Log files deleted.
         copies (int): Database copies deleted.
     """
@@ -38,6 +39,7 @@ class RetentionReport:
     summarised: int
     messages: int
     reactions: int
+    role_changes: int
     log_files: int
     copies: int
 
@@ -139,10 +141,12 @@ def apply_retention(now: datetime, *, log_dir: Path, backups: Path) -> Retention
     summarised = retention.summarise(now)
     messages = retention.forget(cutoff)
     reactions = retention.forget_reactions(cutoff)
+    role_changes = self_roles.forget_events(cutoff)
     report = RetentionReport(
         summarised=summarised,
         messages=messages,
         reactions=reactions,
+        role_changes=role_changes,
         log_files=_delete(old_log_files(log_dir, cutoff.astimezone(PARIS_TZ).date())),
         copies=_delete(old_copies(backups, cutoff)),
     )
@@ -151,7 +155,8 @@ def apply_retention(now: datetime, *, log_dir: Path, backups: Path) -> Retention
     logger.info(
         f"Retention: {english(report.summarised, 'training', 'trainings')} summarised; deleted "
         f"{english(report.messages, 'training message', 'training messages')}, "
-        f"{english(report.reactions, 'reaction', 'reactions')}, {english(report.log_files, 'log file', 'log files')} "
+        f"{english(report.reactions, 'reaction', 'reactions')}, {english(report.role_changes, 'role change', 'role changes')}, "
+        f"{english(report.log_files, 'log file', 'log files')} "
         f"and {english(report.copies, 'database copy', 'database copies')}."
     )
     return report

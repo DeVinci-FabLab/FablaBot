@@ -31,7 +31,11 @@ if TYPE_CHECKING:
 
     from discord import app_commands
 
-SERVER_ROLES: list[str] = [value for key, value in vars(RoleNames).items() if key.isupper()]
+# Without `Pôle Formation`: a Respo Formation may give it, which would open `/user` to the plain trainer profile;
+# the F-role profile is the one that checks that door.
+SERVER_ROLES: list[str] = [
+    value for key, value in vars(RoleNames).items() if key.isupper() and value != RoleNames.TRAININGS_POLE
+]
 F_ROLE = "F - Découpe laser"
 CALLER_RANK = 10  # above the server's roles, which sit at 0, so the rank rule never turns a profile away here
 NO_RIGHT = (
@@ -67,8 +71,8 @@ PROFILES = {
     "codir": Profile((RoleNames.CODIR,), Permissions.none(), 12),
     "bureau": Profile((RoleNames.BUREAU,), Permissions.none(), 17),
     "digital-manager": Profile((RoleNames.DIGITAL_MANAGER,), Permissions.none(), 8),
-    "admin-no-permission": Profile((RoleNames.ADMIN,), Permissions.none(), 42),
-    "admin-bureau-administrator": Profile((RoleNames.BUREAU, RoleNames.ADMIN), Permissions.all(), 45),
+    "admin-no-permission": Profile((RoleNames.ADMIN,), Permissions.none(), 47),
+    "admin-bureau-administrator": Profile((RoleNames.BUREAU, RoleNames.ADMIN), Permissions.all(), 50),
     "manage-messages-only": Profile((), Permissions(manage_messages=True), 1),
 }
 

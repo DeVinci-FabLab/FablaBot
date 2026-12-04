@@ -35,6 +35,7 @@ DOMAINS = (
     "Bot messages",
     "Members and roles",
     "Welcoming newcomers",
+    "Member roles",
     "Bot logs",
     "Bot status",
     "For everyone",

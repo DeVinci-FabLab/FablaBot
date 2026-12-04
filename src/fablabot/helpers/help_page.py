@@ -67,6 +67,7 @@ DOMAINS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ),
     ("user", ("op", "deop", "add_role", "remove_role", "add_roles", "remove_roles", "with_roles", "invite")),
     ("welcome", ("verify", "approve")),
+    ("roles", ("create", "edit", "list", "delete", "history", "export")),
     ("log", ("set", "export")),
     (STATUS_DOMAIN, ("info",)),
     (EVERYONE_DOMAIN, ("suggest", HELP_COMMAND)),

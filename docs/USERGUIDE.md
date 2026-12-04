@@ -203,13 +203,47 @@ Anyone else, and anyone after the 7 days or once the training is cancelled, gets
 commands channel. It gives the city role and `Membre ✓`, and only when your highest
 role is above both, as for `/user add_role`; the server owner is exempt.
 
+## Member roles
+
+| Command | What it does | Who can run it |
+| --- | --- | --- |
+| `/roles create <channel>` | Create, step by step, a message where members pick their roles | Admin roles |
+| `/roles edit <message>` | Change a role message: roles, text, mode, duration | Same |
+| `/roles list` | List the role messages of the server | Same |
+| `/roles delete <message> [delete_message]` | Stop a role message, or delete it | Same |
+| `/roles history [member]` | Show the last 20 role changes, of one member if named | Same |
+| `/roles export` | Export the role history as CSV | Same |
+
+A role message has one button per role. A member clicks to take the role and clicks again to drop it; the answer
+shows to them alone. This lets a member join a pole without going through its Respo: it is meant that way.
+
+- Only these roles can be offered: `agent MyFab`, `Pôle Numérique`, `Pôle Event`, `Pôle Partenariat`,
+  `Pôle Communication`, `Pôle Formation` (`SELF_ASSIGNABLE_ROLES` in `src/fablabot/helpers/constants.py`). The names
+  are matched without case or accents, so `Pole numerique` is `Pôle Numérique`.
+- A member needs `Membre ✓` to click. A member clicks once every 3 seconds at most.
+- `/roles create` opens a private form: pick the roles and the mode, then "Texte & durée" for the title, the
+  description and an optional duration in days, then publish. `/roles edit` opens the same form on a message.
+  `<message>` takes the message ID or its link.
+- Mode `normal` lets a member hold several roles of the message; mode `unique` takes the other roles of the message
+  back when a member picks one.
+- With a duration, the bot takes the role back once it is over, checked every 5 minutes, including the ends missed
+  while the bot was stopped.
+- The bot refuses a role that grants a moderation or administration permission, a role above its own, and a role
+  that is not below your highest role; the server owner is exempt. It checks the role again at each click.
+- Each change (taken, dropped, replaced in mode `unique`, expired) goes to the log channel without pinging anyone,
+  and to the history, which keeps member and role IDs only and is deleted after 3 years (see the
+  [operator guide](OPERATIONS.md#retention)). The CSV export neutralises cells a spreadsheet would read as a formula.
+- The buttons keep working after a restart. At start, the bot forgets the messages deleted while it was stopped and
+  refreshes the others. Deleting a role takes it out of every message.
+
 ## Bot logs
 
 | Command | What it does | Who can run it |
 | --- | --- | --- |
 | `/log set` | Pick the channel that receives the server's errors | Admin roles |
-| `/log export [date]` | Export the logs | Admin roles, Respo Numérique, Pôle Numérique |
+| `/log export [date]` | Export the logs | Respo Numérique |
 
+Only `Respo Numérique` exports the logs: `Pôle Numérique` can be taken freely through `/roles`, so it opens nothing.
 `/log export` takes a date written `DD/MM/YYYY` (the bot's own prompt writes `JJ/MM/AAAA`), today by default.
 
 ## Bot status

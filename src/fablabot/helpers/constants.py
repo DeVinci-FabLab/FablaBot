@@ -111,6 +111,18 @@ class RoleNames:
     DIGITAL_POLE = "Pôle Numérique"
     """Digital Pole role."""
 
+    EVENTS_POLE = "Pôle Event"
+    """Events Pole role."""
+
+    PARTNERSHIPS_POLE = "Pôle Partenariat"
+    """Partnerships Pole role."""
+
+    COMMUNICATION_POLE = "Pôle Communication"
+    """Communication Pole role."""
+
+    TRAININGS_POLE = "Pôle Formation"
+    """Trainings Pole role."""
+
     SBIRE_BUREAU = "Sbire Bureau"
     """Office assistant role."""
 
@@ -128,6 +140,22 @@ ADMIN_ROLES = {
     RoleNames.VICE_PRESIDENT,
     RoleNames.SECRETARY,
 }
+
+SELF_ASSIGNABLE_ROLES: dict[str, str] = {
+    RoleNames.AGENTS_MYFAB: "🧰",
+    RoleNames.DIGITAL_POLE: "💻",
+    RoleNames.EVENTS_POLE: "🎉",
+    RoleNames.PARTNERSHIPS_POLE: "🤝",
+    RoleNames.COMMUNICATION_POLE: "📣",
+    RoleNames.TRAININGS_POLE: "🎓",
+}
+"""Roles members may pick themselves through `/roles` messages (role name -> button emoji).
+
+Names are matched case- and accent-insensitively against the guild roles.
+"""
+
+SELF_ROLE_REQUIRED_ROLE = RoleNames.MEMBER_VERIFIED
+"""Role a member must hold to use `/roles` buttons."""
 
 # Who may run each family of staff commands. The cogs check them on the command, the views and modals again on each click.
 MESSAGE_ROLES = ADMIN_ROLES | {RoleNames.BUREAU}
@@ -275,6 +303,16 @@ class ErrorMessages:
 
     INCONSISTENT_PUBLISHED_DATA = "Données de message publié incohérentes."
     """Published message data is inconsistent."""
+
+    # Self-role errors
+    SELF_ROLE_NOT_TRACKED = "Ce message n'est pas un message de rôles. Utilise `/roles list` pour les retrouver."
+    """Message is not a self-role message."""
+
+    SELF_ROLE_MESSAGE_GONE = "Le message de rôles est introuvable (supprimé ou salon inaccessible)."
+    """Self-role message could not be fetched."""
+
+    SELF_ROLE_INACTIVE = "Ce message de rôles n'est plus actif."
+    """Button clicked on a message that is no longer managed."""
 
     # Generic errors
     EXPIRED_VIEW_MESSAGE = "Cette vue n'est plus valide. Merci de relancer la commande."

@@ -36,6 +36,7 @@ fm = "Schulungen"
 msg = "Bot-Nachrichten"
 user = "Mitglieder und Rollen"
 welcome = "Begrüßung neuer Mitglieder"
+roles = "Rollen der Mitglieder"
 log = "Bot-Protokolle"
 status = "Bot-Status"
 everyone = "Für alle"
@@ -93,6 +94,14 @@ invite = "eine Einladung zum Server erstellen"
 [help.cmd.welcome]
 verify = "schaltet die Begrüßung ein oder aus"
 approve = "bestätigt ein neues Mitglied"
+
+[help.cmd.roles]
+create = "erstellt eine Nachricht, in der Mitglieder ihre Rollen wählen"
+edit = "bearbeitet eine Rollen-Nachricht"
+list = "listet die Rollen-Nachrichten auf"
+delete = "beendet eine Rollen-Nachricht"
+history = "zeigt die letzten Rollenänderungen"
+export = "exportiert den Rollenverlauf"
 
 [help.cmd.log]
 set = "wählt den Fehlerkanal"

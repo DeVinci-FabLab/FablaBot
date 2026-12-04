@@ -17,7 +17,8 @@ from fablabot.logging_handlers import DailyFileHandler
 
 logger = logging.getLogger(__name__)
 _SET_ACCESS = AnyRole(ADMIN_ROLES)
-_EXPORT_ROLES = ADMIN_ROLES | {RoleNames.DIGITAL_MANAGER, RoleNames.DIGITAL_POLE}
+# Only the Respo Numérique: `Pôle Numérique` can be taken freely through `/roles`, so it must not open the logs.
+_EXPORT_ROLES = {RoleNames.DIGITAL_MANAGER}
 _EXPORT_ACCESS = AnyRole(_EXPORT_ROLES)
 
 

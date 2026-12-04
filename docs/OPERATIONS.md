@@ -168,7 +168,10 @@ IMAGE=ghcr.io/devinci-fablab/fablabot:X.Y.Z   # the release that was running
 fablabot_state "$VOLUMES_PATH/fablabot/data" fablabot.downgrade_schema
 ```
 
-The first run, from the release that brought the bot's own memory (schema 5), drops the `bot_state` table and nothing
+The first run, from the release that brought the role messages (schema 6), drops the `/roles` messages, the ends of the
+roles taken for a limited time and the history of role changes, and nothing else: the buttons already on Discord stop
+answering, and a role taken for a limited time stays until someone takes it back. The next run, from the release that
+brought the bot's own memory (schema 5), drops the `bot_state` table and nothing
 else: `/info` shows no `Nettoyage` line until the next retention run, which records it again. The next run, from the
 release that brought the training templates (schema 4), drops the templates and nothing else;
 a server types them again after the next upgrade. The export does not hold them: `fablabot.export_state` only counts
@@ -433,9 +436,9 @@ The bot looks roles up by name, and the names are fixed today in `src/fablabot/h
 | `Admin -temp-` | Required by `/user op` (see Temporary admin) |
 | `Administrateur`, `Président`, `Vice-Président`, `Secrétaire Général` | Admin roles (`ADMIN_ROLES`, same file) |
 | `Bureau`, `Sbire Bureau` | Bureau permissions (messages, `/user` with roles, `/vocal create` for temporary channels); `Bureau` members can hand out `Sbire Bureau` and `agent MyFab` |
-| `Pôle Numérique` | Allowed to use `/log` with the admin roles and `Respo Numérique` |
+| `Pôle Numérique`, `Pôle Event`, `Pôle Partenariat`, `Pôle Communication`, `Pôle Formation` | Pole members; with `agent MyFab`, the roles a `/roles` message may offer. They open no command: anyone with `Membre ✓` can take them |
 | `Respo Communication`, `Respo Event`, `Respo Formation`, `Respo Numérique`, `Respo Partenariat`, `Respo Projet` | Area managers, who receive the matching suggestions and trainings |
-| `agent MyFab`, `Membre ✓` | MyFab agents; verified members (welcome flow) |
+| `agent MyFab`, `Membre ✓` | MyFab agents; verified members (welcome flow), the only members who can click a `/roles` button |
 
 Commands that need an admin accept `Administrateur`, `Président`, `Vice-Président` and
 `Secrétaire Général`; `Admin -temp-` is left out on purpose. Per-server role names are planned and not
@@ -447,7 +450,7 @@ checks the roles above when a command runs.
 
 ## Staff commands in the slash menu
 
-The staff commands (`/text`, `/vocal`, `/fm`, `/log`, `/msg`, `/user`, `/welcome`, `/info`) are hidden from the slash menu by default: only members with the Administrator permission see them. `/suggest` and `/help` stay visible to everyone. This changes what the menu shows, not who may run a command: each command still checks the caller's roles when it runs.
+The staff commands (`/text`, `/vocal`, `/fm`, `/log`, `/msg`, `/user`, `/welcome`, `/roles`, `/info`) are hidden from the slash menu by default: only members with the Administrator permission see them. `/suggest` and `/help` stay visible to everyone. This changes what the menu shows, not who may run a command: each command still checks the caller's roles when it runs.
 
 On each server, a member with the Administrator permission shows each group to the roles that use it:
 
@@ -458,9 +461,9 @@ On each server, a member with the Administrator permission shows each group to t
 
 | Command | Roles to add |
 | --- | --- |
-| `/text`, `/welcome` | Administrateur, Président, Vice-Président, Secrétaire Général |
+| `/text`, `/welcome`, `/roles` | Administrateur, Président, Vice-Président, Secrétaire Général |
 | `/vocal` | Administrateur, Président, Vice-Président, Secrétaire Général, Bureau |
-| `/log` | Administrateur, Président, Vice-Président, Secrétaire Général, Respo Numérique, Pôle Numérique |
+| `/log` | Administrateur, Président, Vice-Président, Secrétaire Général, Respo Numérique |
 | `/fm` | Administrateur, CoDir, Respo Formation, Admin -temp- |
 | `/msg` | Administrateur, Président, Vice-Président, Secrétaire Général, Bureau |
 | `/user` | Administrateur, Président, Vice-Président, Secrétaire Général, Bureau, Respo Communication, Respo Event, Respo Formation, Respo Numérique, Respo Partenariat, Respo Projet |
@@ -687,7 +690,9 @@ member ID or name. A training with fewer than 3 registered members keeps no pres
 reactions public, they could point at a person. Each server's training templates (name, duration, seats, description,
 excusable) hold no member either; adding a session copies them, so a changed or deleted template leaves every session as
 it was, and the retention never deletes a template. A small `bot_state` table holds what the bot remembers for itself, today
-the end of its last retention run: no member and no server. `data/command_sync_state.json` stays a separate file: it is a cache you may delete.
+the end of its last retention run: no member and no server. The `/roles` messages and the roles they offer hold no
+member; the end of each role taken for a limited time holds the member's ID until the role is taken back; the history
+of role changes holds member and role IDs, no name or pseudo. `data/command_sync_state.json` stays a separate file: it is a cache you may delete.
 
 Personal data is kept for 3 years, then deleted; the anonymous counts stay. See "Retention" below.
 
@@ -700,7 +705,7 @@ Personal data is kept for 3 years, then deleted; the anonymous counts stay. See 
 - When a release changes the schema, the bot also copies the database to `data/backups/fablabot-v<schema>-<time>.db`, then
   moves the schema at start. A release that moves the schema therefore leaves two copies of the same data: one under
   the release label and one under `v<schema>` (`v1` before the attendance tables, `v2` before the counts threshold, `v3` before the
-  training templates, `v4` before the bot state).
+  training templates, `v4` before the bot state, `v5` before the role messages).
 - The bot removes a copy past 3 years only (see "Retention"). Copies count in the archive of "Before every redeploy". They
   sit on the same volume as the database, so they do not replace that archive if the volume is lost.
 - A release never goes back: a database from a newer release stops an older one.
@@ -724,6 +729,7 @@ The bot deletes personal data after 3 years and keeps anonymous counts. Nothing 
 | --- | --- | --- | --- |
 | Training registrations, waitlists, attendance and its alerts, with the training message that holds them | 3 years from the training's start; a message waits for its youngest training | Run at start, then every 24 hours | The anonymous counts of each training: registered, waitlisted, withdrawn, present, absent and the outcome (done, not done, cancelled, not asked), one row per training (a training published again is counted once, on its newest message, or on the earlier one if it was counted before), and a monthly view of them; a training with fewer than 3 registered members keeps no present and absent counts |
 | The reaction history, both histories | 3 years from the reaction | Run at start, then every 24 hours | Nothing |
+| The history of `/roles` changes | 3 years from the change | Run at start, then every 24 hours | Nothing |
 | Shared and per-server log files | 3 years from the file's day (the day in its name) | Run at start, then every 24 hours | Nothing |
 | Copies in `data/backups/` | 3 years from the time in the copy's name | Run at start, then every 24 hours | Nothing |
 

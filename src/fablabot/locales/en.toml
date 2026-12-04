@@ -37,6 +37,7 @@ fm = "Trainings"
 msg = "Bot messages"
 user = "Members and roles"
 welcome = "Welcoming newcomers"
+roles = "Member roles"
 log = "Bot logs"
 status = "Bot status"
 everyone = "For everyone"
@@ -94,6 +95,14 @@ invite = "create an invite to the server"
 [help.cmd.welcome]
 verify = "turn welcoming on or off"
 approve = "approve a newcomer"
+
+[help.cmd.roles]
+create = "creates a message where members pick their roles"
+edit = "edits a role message"
+list = "lists the role messages"
+delete = "stops a role message"
+history = "shows the latest role changes"
+export = "exports the role history"
 
 [help.cmd.log]
 set = "pick the error channel"

@@ -37,6 +37,7 @@ fm = "Formations"
 msg = "Messages du bot"
 user = "Membres et rôles"
 welcome = "Accueil des nouveaux"
+roles = "Rôles des membres"
 log = "Journaux du bot"
 status = "État du bot"
 everyone = "Pour tout le monde"
@@ -94,6 +95,14 @@ invite = "créer une invitation au serveur"
 [help.cmd.welcome]
 verify = "allume ou coupe l’accueil"
 approve = "valide un nouveau"
+
+[help.cmd.roles]
+create = "crée un message où les membres choisissent leurs rôles"
+edit = "modifie un message de rôles"
+list = "liste les messages de rôles"
+delete = "arrête un message de rôles"
+history = "montre les derniers changements de rôles"
+export = "exporte l’historique des rôles"
 
 [help.cmd.log]
 set = "choisit le salon des erreurs"

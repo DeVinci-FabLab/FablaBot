@@ -5,6 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 import re
 from typing import TYPE_CHECKING, Any, overload
+import unicodedata
 
 from discord import (
     Embed,
@@ -343,6 +344,20 @@ async def ensure_command_context(  # noqa: PLR0913 - keyword-only switches; grou
     return not enforce_commands_channel or await _is_in_allowed_channel(
         logger, interaction, wrong_channel_text=wrong_channel_text
     )
+
+
+def normalize_role_name(name: str) -> str:
+    """Normalize a role name for tolerant comparisons (case, accents and spacing are ignored).
+
+    Args:
+        name (str): The role name.
+
+    Returns:
+        str: The normalized name.
+    """
+    decomposed = unicodedata.normalize("NFKD", name)
+    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(stripped.casefold().split())
 
 
 def is_valid_emoji(emoji: str) -> bool:

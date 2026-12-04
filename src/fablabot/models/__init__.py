@@ -13,6 +13,7 @@ from fablabot.models.message import (
     MsgReactionEvent,
     TrackedMessage,
 )
+from fablabot.models.self_role import RoleExpiration, SelfRoleEvent, SelfRoleMessage, SelfRoleMode
 from fablabot.models.user import OpExpiry
 
 __all__ = [
@@ -32,6 +33,10 @@ __all__ = [
     "ReactionAction",
     "ReactionEvent",
     "Registrant",
+    "RoleExpiration",
+    "SelfRoleEvent",
+    "SelfRoleMessage",
+    "SelfRoleMode",
     "TemplateFields",
     "TrackedMessage",
     "TrainingTemplate",
