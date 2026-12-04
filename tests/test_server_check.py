@@ -790,16 +790,16 @@ async def test_a_respo_counts_only_where_its_pole_exists(simcord_env: simcord.En
     await ready_server(simcord_env, without={"integrations"})
     handle = simcord_env.guild
     command = await global_command(simcord_env, "user")
-    others = [role.id for name, role in handle.roles.items() if name not in {"@everyone", RoleNames.COMMUNICATION_MANAGER}]
+    others = [role.id for name, role in handle.roles.items() if name not in {"@everyone", RoleNames.PROJECTS_MANAGER}]
     simcord_env.backend.set_command_permissions(GUILD, command.id, role_entries(others))
     await run(simcord_env)
     assert not [line for line in lines_about(caplog, "integrations_role_missing") if "detail=[/user" in line]
-    handle.create_role("Pôle Communication")
+    handle.create_role("Pôle Projet")
     await simcord_env.settle()
     caplog.clear()
     await run(simcord_env)
     [line] = [line for line in lines_about(caplog, "integrations_role_missing") if "detail=[/user: " in line]
-    assert RoleNames.COMMUNICATION_MANAGER in line
+    assert RoleNames.PROJECTS_MANAGER in line
 
 
 async def test_everyone_allowed_on_a_group_warns(simcord_env: simcord.Env, caplog: pytest.LogCaptureFixture) -> None:

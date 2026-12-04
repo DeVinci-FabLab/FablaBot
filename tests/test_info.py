@@ -564,7 +564,7 @@ async def test_a_ready_server_is_green_with_the_facts_of_the_instance(
     assert fields["🤖 Bot"].startswith(f"Version **{version}**\nEn ligne depuis **3 h 12 min**")
     database = fields["🗃️ Base de données"]
     assert re.fullmatch(r"Version \*\*\d+\*\* · \d+,\d [KM]o\n\*\*0\*\* sauvegarde(\nNettoyage <t:\d+:R>)?", database)
-    assert fields["🛰️ Instance"] == "**1** serveur servi\n**10** commandes\n**3** comptes surveillés"
+    assert fields["🛰️ Instance"] == "**1** serveur servi\n**11** commandes\n**3** comptes surveillés"
     assert (
         fields["⚙️ Réglages de ce serveur"]
         == f"Commandes : <#{channels[COMMANDS_CHANNEL].id}>\nLogs : <#{channels['logs'].id}>\nLangue : français"
