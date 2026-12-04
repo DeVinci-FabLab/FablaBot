@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.17.0](https://github.com/DeVinci-FabLab/FablaBot/compare/v0.16.0...v0.17.0) (2026-12-04)
+
+
+### Features
+
+* add /roles self-assignable roles with persistent buttons ([fcbec7e](https://github.com/DeVinci-FabLab/FablaBot/commit/fcbec7eb78a94dda4ac1f18b3b4f384ccb179754))
+* add /roles self-assignable roles with persistent buttons ([8910ee2](https://github.com/DeVinci-FabLab/FablaBot/commit/8910ee23eef0e174a0e5cee2e67b3fc8a44d4525))
+
 ## [0.16.0](https://github.com/DeVinci-FabLab/FablaBot/compare/v0.15.2...v0.16.0) (2026-11-07)
 
 
