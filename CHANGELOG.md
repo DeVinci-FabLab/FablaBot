@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.0](https://github.com/DeVinci-FabLab/FablaBot/compare/v0.17.0...v0.18.0) (2026-12-06)
+
+
+### Features
+
+* welcome newcomers through a shared arrival channel ([9a6eb1b](https://github.com/DeVinci-FabLab/FablaBot/commit/9a6eb1bc2c09e6b591bf5d3deca463f3f6320386))
+* welcome newcomers through a shared arrival channel ([873e66f](https://github.com/DeVinci-FabLab/FablaBot/commit/873e66fa46d8376ff68410861f65bf5ae928a192))
+
 ## [0.17.0](https://github.com/DeVinci-FabLab/FablaBot/compare/v0.16.0...v0.17.0) (2026-12-04)
 
 
