@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from conftest import make_interaction
@@ -64,7 +65,9 @@ REFUSED = {
     ),
     "log.set": lambda i: LogManagement.log_set.callback(MagicMock(), i, channel=MagicMock(spec=TextChannel)),
     "log.export": lambda i: LogManagement.log_export.callback(MagicMock(), i, date=None),
-    "welcome.verify": lambda i: WelcomeManagement.welcome_verify.callback(MagicMock(), i, enable=True),
+    "welcome.setup": lambda i: cast("Any", WelcomeManagement.welcome_setup.callback)(
+        MagicMock(), i, arrival_channel=MagicMock(spec=TextChannel), review_channel=MagicMock(spec=TextChannel)
+    ),
     "msg.list": lambda i: MessageManagement.msg_list.callback(MagicMock(), i),
 }
 

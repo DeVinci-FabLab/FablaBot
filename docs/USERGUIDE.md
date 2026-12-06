@@ -196,12 +196,25 @@ Anyone else, and anyone after the 7 days or once the training is cancelled, gets
 
 | Command | What it does | Who can run it |
 | --- | --- | --- |
-| `/welcome verify` | Turn welcoming on or off | Admin roles |
-| `/welcome approve <city>` | Approve a newcomer | Admin roles |
+| `/welcome setup <arrival_channel> <review_channel>` | Publish the arrival message and choose where filled forms go | Admin roles |
 
-`/welcome approve` takes a city (Paris, Nantes or Montpellier) and runs in a `welcome-…` channel, outside the
-commands channel. It gives the city role and `Membre ✓`, and only when your highest
-role is above both, as for `/user add_role`; the server owner is exempt.
+Newcomers no longer get a channel of their own. They all go through one arrival channel:
+
+1. The arrival channel holds the bot's message and its **Me présenter** button. Make it read-only for everyone.
+2. A newcomer clicks the button and fills in a form: their e-mail address, their city (Paris or Nantes), their
+   school (ESILV, EMLV or IIM) and their year (1 to 5, Étranger or Autres). Only they see the answer to their click.
+3. The bot posts a card with these answers in the review channel. `/welcome setup` refuses a review channel that
+   everyone can see, since the addresses would be public. The card flags an address outside `@edu.devinci.fr`.
+4. A member with an admin role or `Bureau` clicks **Valider** or **Refuser** on the card:
+   - **Valider** gives `Membre <city>` and `Membre ✓`, and only when your highest role is above both, as for
+     `/user add_role`; the server owner is exempt.
+   - **Refuser** asks for an optional reason, sent to the newcomer, who can fill in the form again.
+   - Either way, the card shows who decided and loses its buttons, and the newcomer gets a private message when
+     they accept them.
+
+The address lives only in the card, in the review channel: the bot keeps no copy, and its logs hold IDs only. A
+newcomer sends at most one form every 2 minutes, and a member who already has `Membre ✓` is told there is nothing to
+fill in. The buttons keep working after a restart.
 
 ## Member roles
 

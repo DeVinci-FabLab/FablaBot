@@ -282,8 +282,7 @@ Log files live in `logs/`:
 - `logs/<date>.log` holds every line, stays on the host and is never sent.
 - `logs/guilds/<server ID>/<date>.log` holds one server's lines. `/log export` sends that file to that server only.
 - Log lines name members by Discord ID (`user_id=`, `member_id=`), never by name, nickname or display name, and
-  leave out free text such as an op's reason; `tests/test_id_only_logs.py` fails on a log call that would. A welcome
-  channel is named after its member: its name can still appear where a line names a channel.
+  leave out free text such as an op's reason; `tests/test_id_only_logs.py` fails on a log call that would.
 - The bot deletes a log file once its day is more than 3 years back (see "Retention"), and no other. See "Before every redeploy" for archiving before a redeploy.
 
 ### Watched accounts
@@ -432,13 +431,14 @@ The bot looks roles up by name, and the names are fixed today in `src/fablabot/h
 
 | Role | Used for |
 | --- | --- |
-| `CoDir` | Required: `/user op` refuses with "Rôles administratifs manquants sur le serveur." without it; also used by the welcome, channel and training flows |
+| `CoDir` | Required: `/user op` refuses with "Rôles administratifs manquants sur le serveur." without it; also used by the channel and training flows |
 | `Admin -temp-` | Required by `/user op` (see Temporary admin) |
 | `Administrateur`, `Président`, `Vice-Président`, `Secrétaire Général` | Admin roles (`ADMIN_ROLES`, same file) |
 | `Bureau`, `Sbire Bureau` | Bureau permissions (messages, `/user` with roles, `/vocal create` for temporary channels); `Bureau` members can hand out `Sbire Bureau` and `agent MyFab` |
 | `Pôle Numérique`, `Pôle Event`, `Pôle Partenariat`, `Pôle Communication`, `Pôle Formation` | Pole members; with `agent MyFab`, the roles a `/roles` message may offer. They open no command: anyone with `Membre ✓` can take them |
 | `Respo Communication`, `Respo Event`, `Respo Formation`, `Respo Numérique`, `Respo Partenariat`, `Respo Projet` | Area managers, who receive the matching suggestions and trainings |
 | `agent MyFab`, `Membre ✓` | MyFab agents; verified members (welcome flow), the only members who can click a `/roles` button |
+| `Membre Paris`, `Membre Nantes` | City roles, given with `Membre ✓` when a newcomer is approved from their arrival card |
 
 Commands that need an admin accept `Administrateur`, `Président`, `Vice-Président` and
 `Secrétaire Général`; `Admin -temp-` is left out on purpose. Per-server role names are planned and not
@@ -479,7 +479,7 @@ On each server, a member with the Administrator permission shows each group to t
 ## Commands channel
 
 Most commands only run in one text channel per server. `/suggest`, `/msg purge` and a private `/help` work
-outside it, so does `/info`, `/msg clear` refuses it, and `/welcome approve` runs in a `welcome-…` channel.
+outside it, so does `/info`, and `/msg clear` refuses it.
 
 1. The bot reads the channel from the server's stored settings.
 2. If none is stored, it uses the text channel named `commandes_bot` (`helpers/utils.py:32`) and stores it.
@@ -631,7 +631,7 @@ person's name. Copy the ID into Discord's role search or Developer Mode to find 
 | `role_order_temp` | blocking | `Admin -temp-` sits above the bot's role, or is the bot's own highest role, so `/user op` fails with a 403. | drag the bot's role above Admin -temp- |
 | `role_order` | warning | Roles the bot gives or removes sit above its role, or are its own highest role. The detail lists them. `Administrateur` is not counted, since no command gives it. | drag the bot's role above these roles |
 | `roles_missing` | blocking | `CoDir` or `Admin -temp-` is missing, or none of the four admin roles exists, so nobody can finish the setup. | create the role with this exact name |
-| `welcome_setup_missing` | blocking | The welcome flow is on, and the `Validation` category or the `Membre ✓` role is missing. | create what the welcome flow needs, or turn it off with /welcome verify |
+| `welcome_setup_missing` | blocking | `/welcome setup` turned the arrival flow on, and a role an approval gives (`Membre ✓`, `Membre Paris` or `Membre Nantes`) is missing. | create the roles the arrival flow gives |
 | `suggest_recipient_unreachable` | warning | A recipient of `/suggest` (the detail gives its key) has no member holding its role and no channel. | give the role to a member or create the channel |
 | `language_not_shipped` | warning | The language the server declares has no text file, so the help is in English. | pick a shipped language in Server Settings, Community, Overview |
 | `integrations_no_role` | blocking | None of the roles that can use a staff group (the detail gives `/fm`, for instance) is allowed on it in Integrations, so only administrators see it in the slash menu. | allow the group's roles in Integrations |

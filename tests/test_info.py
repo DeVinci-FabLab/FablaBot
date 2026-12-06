@@ -264,7 +264,7 @@ SAMPLES: dict[str, str] = {
     "role_order_temp": "",
     "role_order": "Pôle Numérique, role_id=77",
     "roles_missing": "CoDir, one of Administrateur | Président",
-    "welcome_setup_missing": "category Validation, role Membre ✓",
+    "welcome_setup_missing": "role Membre ✓",
     "suggest_recipient_unreachable": "projet, numerique",
     "language_not_shipped": "locale=es-ES",
     "integrations_no_role": "/fm",

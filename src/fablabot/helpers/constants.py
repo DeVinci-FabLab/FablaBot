@@ -157,8 +157,19 @@ Names are matched case- and accent-insensitively against the guild roles.
 SELF_ROLE_REQUIRED_ROLE = RoleNames.MEMBER_VERIFIED
 """Role a member must hold to use `/roles` buttons."""
 
+ARRIVAL_CITIES = ("Paris", "Nantes")
+"""Cities a newcomer picks in the arrival form; approving gives the role `Membre <city>`."""
+
+ARRIVAL_SCHOOLS = ("ESILV", "EMLV", "IIM")
+"""Schools a newcomer picks in the arrival form."""
+
+ARRIVAL_YEARS = ("1", "2", "3", "4", "5", "Étranger", "Autres")
+"""Years a newcomer picks in the arrival form."""
+
 # Who may run each family of staff commands. The cogs check them on the command, the views and modals again on each click.
 MESSAGE_ROLES = ADMIN_ROLES | {RoleNames.BUREAU}
+# Who may approve or refuse a newcomer from the review card of the arrival form.
+WELCOME_REVIEW_ROLES = ADMIN_ROLES | {RoleNames.BUREAU}
 MESSAGE_DM_ROLES = {RoleNames.BUREAU}
 # Who may take any attendance check besides its trainer. Unlike /fm, the temporary role stays out: five minutes of admin
 # rights do not rewrite a training's attendance.

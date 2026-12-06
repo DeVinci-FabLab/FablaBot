@@ -20,6 +20,7 @@ from fablabot.helpers.info_page import Facts, build_info
 from fablabot.helpers.server_check import Problem
 from fablabot.models import AlertAction, Appel, Registrant, TemplateFields, TrainingTemplate
 from fablabot.models.formation import FmMessageDraft, Formation
+from fablabot.ui.arrival import ArrivalAnswers, ArrivalModal, build_arrival_message, build_review_card, decided_card
 from fablabot.ui.catalogue import TemplateForm, deletion_message
 from fablabot.ui.draft import (
     DraftTextForm,
@@ -711,6 +712,74 @@ async def appel_alert_done() -> Screen:
     return await _alert_screen(**_answered(AlertAction.DONE, handled_by=TRAINER))
 
 
+# region ====== Arrival ======
+
+_REVIEW_CHANNEL = 3333
+_NEWCOMER = 4444
+_REVIEWER = 5555
+_ARRIVAL_NAMES = {_NEWCOMER: "Léa", _REVIEWER: "Camille"}
+_ARRIVAL_ANSWERS = ArrivalAnswers("lea.martin@edu.devinci.fr", "Paris", "ESILV", "2")
+
+
+def _newcomer() -> MagicMock:
+    """A newcomer whose account dates from 2024."""
+    member = MagicMock(spec=Member)
+    member.id = _NEWCOMER
+    member.mention = f"<@{_NEWCOMER}>"
+    member.created_at = datetime(2024, 9, 2, tzinfo=PARIS_TZ)
+    return member
+
+
+def _card_message(capture: Capture) -> None:
+    """Record the review card of the sample newcomer."""
+    embed, view = build_review_card(_newcomer(), _ARRIVAL_ANSWERS, datetime(2026, 12, 6, 14, 30, tzinfo=PARIS_TZ))
+    capture.sent.append(
+        Sent("message", {"content": "", "embeds": [embed.to_dict()], "components": view.to_components(), "ephemeral": False})
+    )
+
+
+async def arrival_message() -> Screen:
+    """The read-only arrival channel: the welcome text and its "Me présenter" button."""
+    capture = Capture()
+    embed, view = build_arrival_message(_REVIEW_CHANNEL)
+    await capture.interaction().response.send_message(embed=embed, view=view)
+    return Screen(capture.sent, dict(_ARRIVAL_NAMES))
+
+
+async def arrival_form() -> Screen:
+    """The form a newcomer fills in after clicking "Me présenter"."""
+    capture = Capture()
+    await capture.interaction().response.send_modal(ArrivalModal(_REVIEW_CHANNEL))
+    return Screen(capture.sent, dict(_ARRIVAL_NAMES))
+
+
+async def arrival_card() -> Screen:
+    """The card in the staff channel, then the private answer the newcomer gets."""
+    capture = Capture()
+    _card_message(capture)
+    await capture.interaction().response.send_message(
+        "C'est envoyé ! Le Bureau va vérifier tes informations, tu recevras le rôle Membre dès que c'est validé.",
+        ephemeral=True,
+    )
+    return Screen(capture.sent, dict(_ARRIVAL_NAMES))
+
+
+async def arrival_decided() -> Screen:
+    """The card once answered: approved, then another one refused with a reason."""
+    capture = Capture()
+    decisions = (
+        (f"✅ Validé par <@{_REVIEWER}>", True),
+        (f"✖️ Refusé par <@{_REVIEWER}>\nMotif : `Adresse illisible`", False),
+    )
+    for text, approved in decisions:
+        embed, _view = build_review_card(_newcomer(), _ARRIVAL_ANSWERS, datetime(2026, 12, 6, 14, 30, tzinfo=PARIS_TZ))
+        await capture.interaction().response.edit_message(embed=decided_card(embed, text, approved=approved), view=None)
+    return Screen(capture.sent, dict(_ARRIVAL_NAMES))
+
+
+# endregion Arrival
+
+
 SCREENS: dict[str, Callable[[], Coroutine[Any, Any, Screen]]] = {
     "help-member": help_member,
     "help-trainer": help_trainer,
@@ -752,4 +821,8 @@ SCREENS: dict[str, Callable[[], Coroutine[Any, Any, Screen]]] = {
     "appel-alert-ignored": appel_alert_ignored,
     "appel-alert-cancelled": appel_alert_cancelled,
     "appel-alert-done": appel_alert_done,
+    "arrival-message": arrival_message,
+    "arrival-form": arrival_form,
+    "arrival-card": arrival_card,
+    "arrival-decided": arrival_decided,
 }

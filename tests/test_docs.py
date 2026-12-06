@@ -162,8 +162,8 @@ def test_user_guide_says_fm_add_holds_the_twenty_session_limit_too() -> None:
     assert "by `/fm add` too (before its form opens, and again when the form is sent)" in text
 
 
-def test_user_guide_holds_welcome_approve_to_the_role_rank() -> None:
-    """The guide says /welcome approve gives the roles only below the caller's highest, owner exempt, like /user add_role."""
+def test_user_guide_holds_the_arrival_approval_to_the_role_rank() -> None:
+    """Approving an arrival gives the roles only below the caller's highest, owner exempt, like /user add_role."""
     text = " ".join(_read("docs/USERGUIDE.md").split())
     assert "only when your highest role is above both, as for `/user add_role`; the server owner is exempt" in text
 
@@ -286,7 +286,7 @@ def test_user_guide_names_the_commands_outside_the_channel_rule() -> None:
 def test_operator_guide_describes_the_commands_channel_rule() -> None:
     """The commands channel section names the commands that do not follow it."""
     section = _section(_read("docs/OPERATIONS.md"), "## Commands channel")
-    for command in ("`/suggest`", "`/help`", "`/msg purge`", "`/msg clear`", "`/welcome approve`"):
+    for command in ("`/suggest`", "`/help`", "`/msg purge`", "`/msg clear`"):
         assert command in section
 
 
