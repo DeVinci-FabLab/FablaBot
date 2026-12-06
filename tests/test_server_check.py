@@ -453,15 +453,15 @@ async def test_the_language_shows_in_the_summary(
 
 
 async def test_the_welcome_flow_is_checked_only_when_on(simcord_env: simcord.Env, caplog: pytest.LogCaptureFixture) -> None:
-    """A server without the Validation category and Membre ✓ is blocked only when the welcome flow is on."""
-    await ready_server(simcord_env, without={RoleNames.MEMBER_VERIFIED, "validation"})
+    """A server without Membre ✓ is blocked only once /welcome setup has turned the arrival flow on."""
+    await ready_server(simcord_env, without={RoleNames.MEMBER_VERIFIED})
     await run(simcord_env)
     assert codes(caplog) == []
     guild_config.set_welcome_verify_enabled(GUILD, enabled=True)
     caplog.clear()
     await run(simcord_env)
     assert codes(caplog) == ["welcome_setup_missing"]
-    assert "detail=[category Validation, role Membre ✓]" in problems(caplog)[0]
+    assert "detail=[role Membre ✓, role Membre Paris, role Membre Nantes]" in problems(caplog)[0]
 
 
 async def test_a_role_without_holder_and_channel_is_unreachable(

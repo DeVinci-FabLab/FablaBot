@@ -11,12 +11,11 @@ from conftest import make_guild, make_member, make_role, store_ops, stored_ops
 from discord import Guild, Member, Message, TextChannel, VoiceChannel
 import pytest
 
-from fablabot.cogs import message_management, welcome_management
+from fablabot.cogs import message_management
 from fablabot.cogs.channel_management import DYNAMIC_SUFFIX, ChannelManagement
 from fablabot.cogs.formation_management import FormationManagement
 from fablabot.cogs.message_management import MessageManagement
 from fablabot.cogs.user_management import UserManagement
-from fablabot.cogs.welcome_management import WelcomeManagement
 from fablabot.helpers.constants import RoleNames
 from fablabot.helpers.guild_access import GuildAccessPolicy
 from fablabot.services import formations
@@ -130,43 +129,6 @@ async def test_formation_reaction_is_recorded_only_on_a_served_server(guild_id: 
 
 
 # endregion Messages and reactions
-
-# region ====== Member join ======
-
-
-def _new_member(guild_id: int) -> MagicMock:
-    """Build a member who just joined a guild with a validation category and a CoDir role."""
-    category, codir = MagicMock(), MagicMock()
-    category.name = "Validation"
-    codir.name = RoleNames.CODIR
-    member = MagicMock(spec=Member)
-    member.name = "alice"
-    member.guild = MagicMock(spec=Guild)
-    member.guild.id = guild_id
-    member.guild.categories = [category]
-    member.guild.roles = [codir]
-    return member
-
-
-@BY_SERVER
-async def test_welcome_channel_is_created_only_on_a_served_server(
-    monkeypatch: pytest.MonkeyPatch, guild_id: int, *, acts: bool
-) -> None:
-    """A new member gets a welcome channel and its message only on a served server."""
-    monkeypatch.setattr(welcome_management, "is_welcome_verify_enabled", lambda _guild_id: True)
-    channel = MagicMock(spec=TextChannel)
-    channel.send = AsyncMock()
-    create = AsyncMock(return_value=(channel, None))
-    monkeypatch.setattr(welcome_management, "safe_create_text_channel", create)
-    member = _new_member(guild_id)
-
-    await WelcomeManagement(_bot()).on_member_join(member)
-
-    _expect(create, acts=acts)
-    _expect(channel.send, acts=acts)
-
-
-# endregion Member join
 
 # region ====== Channel events ======
 
@@ -404,23 +366,6 @@ async def test_a_reaction_right_after_the_first_connection_is_not_dropped(empty_
 
     _expect(cog._reaction_logs.append, acts=True)
     _expect(schedule, acts=True)
-
-
-async def test_a_member_joining_right_after_the_first_connection_gets_a_welcome_channel(
-    empty_list_bot: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With an empty list, a member who joins as the bot connects is welcomed: the guild is served before the join."""
-    monkeypatch.setattr(welcome_management, "is_welcome_verify_enabled", lambda _guild_id: True)
-    channel = MagicMock(spec=TextChannel)
-    channel.send = AsyncMock()
-    create = AsyncMock(return_value=(channel, None))
-    monkeypatch.setattr(welcome_management, "safe_create_text_channel", create)
-
-    empty_list_bot.dispatch("connect")
-    empty_list_bot.dispatch("member_join", _new_member(LISTED))
-    await asyncio.sleep(0.05)
-
-    _expect(create, acts=True)
 
 
 async def test_a_tracked_reaction_right_after_the_first_connection_acts_and_is_logged(empty_list_bot: Any) -> None:

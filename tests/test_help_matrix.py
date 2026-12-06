@@ -71,8 +71,8 @@ PROFILES = {
     "codir": Profile((RoleNames.CODIR,), Permissions.none(), 12),
     "bureau": Profile((RoleNames.BUREAU,), Permissions.none(), 17),
     "digital-manager": Profile((RoleNames.DIGITAL_MANAGER,), Permissions.none(), 8),
-    "admin-no-permission": Profile((RoleNames.ADMIN,), Permissions.none(), 47),
-    "admin-bureau-administrator": Profile((RoleNames.BUREAU, RoleNames.ADMIN), Permissions.all(), 50),
+    "admin-no-permission": Profile((RoleNames.ADMIN,), Permissions.none(), 46),
+    "admin-bureau-administrator": Profile((RoleNames.BUREAU, RoleNames.ADMIN), Permissions.all(), 49),
     "manage-messages-only": Profile((), Permissions(manage_messages=True), 1),
 }
 

@@ -120,13 +120,10 @@ def _role_order(detail: str) -> Wording:
 
 
 def _welcome_setup_missing(detail: str) -> Wording:
-    names = [
-        item.replace("category ", "la catégorie ", 1) if item.startswith("category ") else item.replace("role ", "le rôle ", 1)
-        for item in _items(detail)
-    ]
+    names = [item.replace("role ", "le rôle ", 1) for item in _items(detail)]
     return (
         f"L'accueil des nouveaux est activé, mais il manque {_listing(names)}",
-        "Crée ce qui manque, ou désactive l'accueil avec `/welcome verify`",
+        "Crée ce qui manque : la validation d'une arrivée donne ces rôles",
     )
 
 

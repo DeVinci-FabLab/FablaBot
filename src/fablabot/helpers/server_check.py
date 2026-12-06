@@ -6,12 +6,12 @@ from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from discord import AppCommandPermissionType, CategoryChannel, HTTPException, Permissions, TextChannel, app_commands
+from discord import AppCommandPermissionType, HTTPException, Permissions, TextChannel, app_commands
 from discord.utils import get
 
 from fablabot.guild_config import get_log_channel_id, is_welcome_verify_enabled
 from fablabot.helpers.access import Caller, rule_of
-from fablabot.helpers.constants import ADMIN_ROLES, RoleNames
+from fablabot.helpers.constants import ADMIN_ROLES, ARRIVAL_CITIES, RoleNames
 from fablabot.helpers.help_page import leaf_commands
 from fablabot.helpers.i18n import REFERENCE, catalog
 from fablabot.helpers.utils import COMMANDS_CHANNEL_NAME, find_commands_channel
@@ -41,7 +41,7 @@ FIXES: Final[Mapping[str, tuple[Severity, str]]] = {
     "role_order_temp": ("blocking", f"drag the bot's role above {RoleNames.ADMIN_TEMP}"),
     "role_order": ("warning", "drag the bot's role above these roles"),
     "roles_missing": ("blocking", "create the role with this exact name"),
-    "welcome_setup_missing": ("blocking", "create what the welcome flow needs, or turn it off with /welcome verify"),
+    "welcome_setup_missing": ("blocking", "create the roles the arrival flow gives"),
     "suggest_recipient_unreachable": ("warning", "give the role to a member or create the channel"),
     "language_not_shipped": ("warning", "pick a shipped language in Server Settings, Community, Overview"),
     "integrations_no_role": ("blocking", "allow the group's roles in Integrations"),
@@ -145,14 +145,14 @@ def _check_role_order(guild: Guild) -> list[Problem]:
 
 
 def _check_welcome(guild: Guild) -> list[Problem]:
-    """Check what the welcome flow needs, when it is on."""
+    """Check the roles the arrival flow gives, once `/welcome setup` has turned it on."""
     if not is_welcome_verify_enabled(guild.id):
         return []
-    missing: list[str] = []
-    if not isinstance(get(guild.categories, name="Validation"), CategoryChannel):
-        missing.append("category Validation")
-    if get(guild.roles, name=RoleNames.MEMBER_VERIFIED) is None:
-        missing.append(f"role {RoleNames.MEMBER_VERIFIED}")
+    missing = [
+        f"role {name}"
+        for name in (RoleNames.MEMBER_VERIFIED, *(f"Membre {city}" for city in ARRIVAL_CITIES))
+        if get(guild.roles, name=name) is None
+    ]
     return [Problem("welcome_setup_missing", ", ".join(missing))] if missing else []
 
 

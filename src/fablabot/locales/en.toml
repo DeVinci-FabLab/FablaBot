@@ -93,8 +93,7 @@ with_roles = "who has these roles"
 invite = "create an invite to the server"
 
 [help.cmd.welcome]
-verify = "turn welcoming on or off"
-approve = "approve a newcomer"
+setup = "publish the arrival message for newcomers"
 
 [help.cmd.roles]
 create = "creates a message where members pick their roles"
