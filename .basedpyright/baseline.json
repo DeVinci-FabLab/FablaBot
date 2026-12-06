@@ -386,14 +386,6 @@
             {
                 "code": "reportCallIssue",
                 "range": {
-                    "startColumn": 87,
-                    "endColumn": 88,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportCallIssue",
-                "range": {
                     "startColumn": 75,
                     "endColumn": 76,
                     "lineCount": 1
